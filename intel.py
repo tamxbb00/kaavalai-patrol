@@ -89,7 +89,7 @@ def set_list(d,choice,reason=""):
 FAIL=[("Browser not available","BrowserType\\.launch|Executable doesn't exist"),("DNS resolution failure","ERR_NAME|DNS failure"),("Timeout","Timeout|TIMED_OUT"),("SSL certificate error","ERR_CERT|ERR_SSL"),
  ("CAPTCHA/bot protection","(complete|solve) the captcha|captcha (challenge|verification)|verify (that )?you are (a )?human|are you a robot|checking your browser|just a moment"),("Account suspended","account (has been )?suspended"),
  ("Private profile","this account is private"),("Geo-blocked","HTTP 451|not available in your (country|region)"),("Domain expired","domain (name )?(has )?expired"),
- ("Access denied","access denied|HTTP 403"),("Page unavailable","page not found|HTTP (404|410|5\\d\\d)|ERR_CONNECTION"),("Login required","HTTP 401|log ?in to (continue|view)")]
+ ("Access denied","access denied|HTTP 403"),("Page unavailable","this page isn.t available|content isn.t available|page not found|HTTP (404|410|5\\d\\d)|ERR_CONNECTION"),("Login required","HTTP 401|log ?in to (continue|view)")]
 def failure(i):
     s=f"{i.get('error','')} HTTP {i.get('http','')} {i.get('title','')} {i.get('text','')[:600]}"
     return next((n for n,p in FAIL if re.search(p,s,re.I)),"")
@@ -108,6 +108,8 @@ RULES={
  "Look-alike domain":["domain","@variants",20],
  "Blacklist match":["correlation","@blacklist",30],
  "Previously reported/actioned":["correlation","@past",20],
+ "Shared infrastructure with reported domain":["correlation","@infra",10],
+ "Repeated payment identifier":["payment","@repeat_pay",20],
  "Unrealistic offer or returns":["content",r"guaranteed (return|profit|income)|double your|\d+% (daily|return)|daily \d+%",25],
  "Urgent payment demand":["content",r"urgent|within \d+ (hours|minutes)|limited time|last chance",10],
  "Asks for sensitive information":["content",r"\botp\b|\bcvv\b|\bpin\b|password|aadhaar|pan card",20],
@@ -127,6 +129,7 @@ def assess(text,i):
     reg=i.get("dates",{}).get("registration")
     final=re.sub(r"^https?://(www\.)?","",i.get("final_url","")).split("/")[0]
     sig={"@multi_upi":len(upi)>1,"@variants":bool(i.get("variants")),
+     "@infra":bool(i.get("shares_ip_with")),"@repeat_pay":bool(i.get("repeated_payment")),
      "@blacklist":i.get("blacklist",{}).get("level") in("Confirmed Blacklisted","Reported","Suspected"),
      "@past":i.get("status") in("Previously Reported","Previously Actioned")}
     if visited:sig|={"@redirect":bool(final) and final!=i.get("domain"),"@password":bool(i.get("password_field"))}

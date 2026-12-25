@@ -4,7 +4,7 @@ from reportlab.platypus import SimpleDocTemplate,Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from fastapi import Request
 from fastapi.responses import HTMLResponse,Response,RedirectResponse
-from app import app,db,analyse,e,D,records,safe
+from app import app,db,analyse,refresh,e,D,records,safe
 from intel import assess,notice_lines,can_notice
 
 db.execute("create table if not exists alert(t,domain,change)")
@@ -71,7 +71,7 @@ def deep(dom):
             base={k:v for k,v in json.loads(info).items() if k!="error"}
             merged=base|new|{"checked":True};merged|=assess(base.get("complaint_text",""),merged) if "shot" in new else {}
             db.execute("update ind set info=? where id=?",(json.dumps(merged),i))
-        db.commit()
+        refresh()
 
 def watch():
     while True:

@@ -59,6 +59,16 @@
   "@past",
   20
  ],
+ "Shared infrastructure with reported domain": [
+  "correlation",
+  "@infra",
+  10
+ ],
+ "Repeated payment identifier": [
+  "payment",
+  "@repeat_pay",
+  20
+ ],
  "Unrealistic offer or returns": [
   "content",
   "guaranteed (return|profit|income)|double your|\\d+% (daily|return)|daily \\d+%",

@@ -6,7 +6,7 @@ from docx import Document
 from fastapi import FastAPI,UploadFile,Form,Request
 from fastapi.responses import HTMLResponse,RedirectResponse,FileResponse,Response
 
-D=Path("data");D.mkdir(exist_ok=True)
+D=Path("data").resolve();D.mkdir(exist_ok=True)
 db=sqlite3.connect(D/"patrol.db",check_same_thread=False)
 db.execute("create table if not exists ind(id integer primary key,complaint,type,value,info text default '{}',review default 'Pending',category default '',remarks default '',unique(complaint,type,value))")
 from classify import classify,TYPES
@@ -33,26 +33,49 @@ def public(h):
 def listed(f):
     return {l.split(",")[0].strip().lower():l.strip() for l in cfg(f,"").splitlines() if l.strip()}
 
-def analyse(url,dom):
-    i={"time":dt.datetime.now().isoformat(timespec="seconds")}
-    if not public(dom):return i|{"error":"DNS failure or non-public address","failure_reason":"DNS resolution failure"}
-    i["ip"]=socket.gethostbyname(dom)
+def target(t,v):
+    """The public page to open for an indicator, else ''."""
+    if t=="instagram_handle":return "https://instagram.com/"+v.lstrip("@")
+    if t=="telegram_username":return "https://t.me/"+v.lstrip("@")
+    if t in("instagram_profile","facebook_profile","facebook_page","facebook_group","telegram_group",
+            "whatsapp_group","whatsapp_link","social_url","payment_link") and v.startswith("http"):return v
+    return ""
+
+CLAIMS=(r"guaranteed (return|profit|income)|double your|\d+% (daily|return)|daily \d+%|rbi approved|government of india|"
+        r"income tax refund|kyc (update|expired)|lottery|you (have )?won|work from home.{0,30}earn|instant loan|limited time|last chance")
+
+def expired(dom):
     try:
+        for x in requests.get("https://rdap.org/domain/"+dom,timeout=10).json().get("events",[]):
+            if x["eventAction"]=="expiration":return dt.date.fromisoformat(x["eventDate"][:10])<dt.date.today()
+    except Exception:pass
+    return False
+
+def analyse(url,dom,website=True):
+    """website=False: a social, chat or payment link, so no domain lookups."""
+    link=url if "://" in url else "http://"+url
+    i={"time":dt.datetime.now().isoformat(timespec="seconds"),"url_visited":link}
+    if not public(dom):
+        return i|{"error":"DNS failure or non-public address","failure_reason":"Domain expired" if website and expired(dom) else "DNS resolution failure"}
+    if website:i["ip"]=socket.gethostbyname(dom)
+    if website:
+     try:
         r=requests.get("https://rdap.org/domain/"+dom,timeout=10).json()
         i["dates"]={x["eventAction"]:x["eventDate"] for x in r.get("events",[])}
         i["registrar"]=[v[3] for x in r.get("entities",[]) if "registrar" in x.get("roles",[]) for v in x["vcardArray"][1] if v[0]=="fn"]
-    except Exception:i["rdap"]="unavailable"
-    try:
+     except Exception:i["rdap"]="unavailable"
+    if website:
+     try:
         with ssl.create_default_context().wrap_socket(socket.create_connection((dom,443),8),server_hostname=dom) as s:
             c=s.getpeercert();i["ssl"]={"issuer":str(c["issuer"]),"expires":c["notAfter"]}
-    except Exception as x:i["ssl"]="failed: "+type(x).__name__
+     except Exception as x:i["ssl"]="failed: "+type(x).__name__
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
             b=p.chromium.launch();pg=b.new_page(accept_downloads=False)
             pg.route("**/*",lambda rt:rt.continue_() if public(host(rt.request.url)) else rt.abort())
             seen=[];pg.on("request",lambda q:seen.append(host(q.url)))
-            res=pg.goto(url if "://" in url else "http://"+url,timeout=25000)
+            res=pg.goto(link,timeout=25000)
             chain=[];q=res.request if res else None
             while q:chain.insert(0,q.url);q=q.redirected_from
             i|={"redirect_chain":chain,"contacted_hosts":sorted(set(seen))[:40],"links":pg.eval_on_selector_all("a[href]","a=>a.map(x=>x.href).slice(0,100)")}
@@ -60,12 +83,21 @@ def analyse(url,dom):
             (D/(h+".png")).write_bytes(shot)
             i|={"final_url":pg.url,"http":res.status if res else None,"title":pg.title(),"shot":h,
                 "forms":pg.locator("form").count(),"password_field":pg.locator("input[type=password]").count()>0,
-                "text":pg.inner_text("body")[:3000]}
+                "text":pg.inner_text("body")[:20000],
+                "card_field":pg.locator("input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]").count()>0,
+                "new_password":pg.locator("input[type=password]").count()>1}
             b.close()
     except Exception as x:i["error"]=str(x).split("\n")[0][:200]
     i["failure_reason"]=failure(i)
+    final=i.get("final_url","")
+    wall=r"/(accounts/)?(login|checkpoint)\b"
+    if re.search(wall,urlparse(final).path) and not re.search(wall,urlparse(link).path):i["failure_reason"]="Login required"
+    if final:i["protocol"]=urlparse(final).scheme.upper()
+    i["suspicious_claims"]=[l.strip()[:200] for l in i.get("text","").splitlines() if re.search(CLAIMS,l,re.I)][:10]
+    i["contacts"]=list(dict.fromkeys(re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<!\w)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\w)",i.get("text",""))))[:10]
     i["pages"]=[n for n,p in (("login",r"\b(log ?in|sign ?in)\b"),("payment",r"\b(pay now|proceed to pay|checkout|upi|scan[^.\n]{0,20}\bqr)\b"),("contact",r"\b(contact us|helpline|customer care)\b"),("registration",r"\b(register|sign ?up|create (an )?account)\b"))
-        if re.search(p,i.get("text",""),re.I) or (n=="login" and i.get("password_field"))]
+        if re.search(p,i.get("text",""),re.I) or (n=="login" and i.get("password_field")) or (n=="payment" and i.get("card_field"))
+        or (n=="registration" and i.get("new_password")) or (n=="contact" and i["contacts"])]
     return i
 
 @app.post("/upload")
@@ -75,7 +107,10 @@ def upload(file:UploadFile,live:str=Form("")):
         p=Path(folder)/("upload"+suffix);p.write_bytes(file.file.read())
         try:headers,records=ingest.read_rows(p)   # skips title rows above the header
         except Exception as x:return Response(f"Could not read the file: {x}",400)
-    ref=ingest.pick_columns(headers)[0]
+    ref=ingest.pick_columns(headers)[0];seen={}
+    def visit(url,dom,website):   # open each page only once per upload
+        if url not in seen:seen[url]=analyse(url,dom,website)
+        return dict(seen[url])
     for n,row in enumerate(records,1):
         cid=str(row.get(ref) or "").strip() or f"{file.filename}:row-{n}"
         cols=fields(row);text=" ".join(cols.values())
@@ -84,17 +119,24 @@ def upload(file:UploadFile,live:str=Form("")):
         cat=ai.get("type") if ai.get("type") in TYPES else "Undetermined"
         found,ai_status=find(cols)
         for (t,v),meta in found.items():
-            info={}
+            info={};shotinfo={}
             if t in("url","domain"):
                 d=host(v)
                 past={host(x) for x,c in db.execute("select value,complaint from ind where type in('url','domain')") if c!=cid}
                 info={"domain":d}|status(d,past)
-                if live and info["status"]!="Whitelisted or Benign":info|=analyse(v,d)
+                if live and info["status"]!="Whitelisted or Benign":shotinfo=visit(v,d,True);info|=shotinfo
                 info|=assess(text,info)
             else:
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
+                page=target(t,v)
+                if t=="instagram_handle" and ("instagram_profile","https://instagram.com/"+v.lstrip("@")) in found:page=""
+                if live and page:shotinfo=visit(page,host(page),False);info|=shotinfo
             info|={"complaint_text":text,"ai_type":cat}
-            db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|meta|{"ai_extraction":ai_status,"ai_reason":ai.get("reason","")}),cat))
+            added=db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|meta|{"ai_extraction":ai_status,"ai_reason":ai.get("reason","")}),cat)).rowcount
+            if not added and shotinfo:   # seen before: add the new capture, keep officer's work
+                old=json.loads(db.execute("select info from ind where complaint=? and type=? and value=?",(cid,t,v)).fetchone()[0])
+                old.pop("error",None)
+                db.execute("update ind set info=? where complaint=? and type=? and value=?",(json.dumps(old|shotinfo),cid,t,v))
     refresh();return RedirectResponse("/",303)
 
 def refresh():
@@ -104,13 +146,19 @@ def refresh():
     for i,c,f in sites:
         past={g["domain"] for j,o,g in sites if j<i and o!=c}
         f|=status(f["domain"],past,known,lists)
-        f|=assess(f.get("complaint_text",""),f)
         db.execute("update ind set info=? where id=?",(json.dumps(f),i))
     rows=[(i,c,v,json.loads(x)) for i,c,v,x in db.execute("select id,complaint,value,info from ind")]
     bad={g["domain"] for *_,g in rows if g.get("status") in("Blacklisted","Previously Actioned","Previously Reported")}
     for i,c,v,f in rows:
         f["repeated_in"]=sorted({o for _,o,w,_ in rows if w==v and o!=c})
         if f.get("ip"):f["shares_ip_with"]=sorted({g["domain"] for *_,g in rows if g.get("ip")==f["ip"] and g.get("domain") in bad-{f.get("domain")}})
+        db.execute("update ind set info=? where id=?",(json.dumps(f),i))
+    pays={}
+    for _,c,t,v in db.execute("select id,complaint,type,value from ind where type in('upi_id','bank_account','payment_link','crypto_wallet')"):
+        pays.setdefault(v,set()).add(c)
+    for i,c,f in [(i,c,json.loads(x)) for i,c,x in db.execute("select id,complaint,info from ind where type in('url','domain')")]:
+        f["repeated_payment"]=sorted(v for v,cs in pays.items() if c in cs and len(cs)>1)
+        f|=assess(f.get("complaint_text",""),f)
         db.execute("update ind set info=? where id=?",(json.dumps(f),i))
     db.commit()
 
@@ -141,14 +189,16 @@ def home():
 <select name=category><option value="">Category</option>{opt(TYPES,cat)}</select>
 <input name=evidence placeholder="Supporting evidence" value="{e(f.get('evidence',''))}"><input name=remarks placeholder=Remarks value="{e(rm)}"><button>Save</button></form>"""
         if can_notice((i,c,t,v,info,rv,cat,rm)):act+=f"<a href=/notice/{i}>DOCX notice</a> <a href=/pdf/{i}>PDF notice</a>"
-        intel=""
+        intel="".join(f"<div><small>{e(k)}: {e(x)}</small></div>" for k,x in (("Page check failed",f.get("failure_reason")),
+            ("Page elements",", ".join(f.get("pages",[]))),("Contacts on page",", ".join(f.get("contacts",[]))),("Suspicious claims","; ".join(f.get("suspicious_claims",[]))),
+            ("Also in complaints",", ".join(f.get("repeated_in",[]))),("Same IP as reported",", ".join(f.get("shares_ip_with",[])))) if x)
         if f.get("domain"):
-            intel=(f"<br><b>{e(f.get('status',''))}</b>"+"".join(f"<div><small>Similar to {e(x)}</small></div>" for x in f.get("variants",[]))
+            intel+=(f"<br><b>{e(f.get('status',''))}</b>"+"".join(f"<div><small>Similar to {e(x)}</small></div>" for x in f.get("variants",[]))
                    +list_form(f["domain"]))
         rows+=f"<tr><td>{e(c)}<td>{e(t)}<td>{e(v)}{shot}{intel}<td>{f.get('score','')} {f.get('level','')}<details><summary>details</summary><pre>{det}</pre></details><td>{act}"
     return f"""<meta charset=utf-8><style>body{{font-family:sans-serif;margin:20px}}td{{border:1px solid #ccc;padding:6px;vertical-align:top;word-break:break-all}}</style>
 <h2>KaavalAI Cyber Patrol</h2><form method=post action=/upload enctype=multipart/form-data><input type=file name=file required>
-<label><input type=checkbox name=live> Visit websites (internet)</label> <button>Analyse</button></form><p><a href=/export>Export CSV</a>
+<label><input type=checkbox name=live checked> Visit websites (internet)</label> <button>Analyse</button></form><p><a href=/export>Export CSV</a>
 <h3>Add a genuine or known website</h3>{list_form()}<table>
 <tr><td>Complaint<td>Type<td>Value<td>Risk<td>Officer review{rows}</table>"""
 

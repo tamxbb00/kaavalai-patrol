@@ -1,6 +1,6 @@
 """Item 3: failure reasons, redirect chain and page detection, in a real browser.
 Fake pages are served from this computer only."""
-import hashlib, os, tempfile, threading, unittest
+import hashlib, os, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -10,9 +10,7 @@ OLD = os.getcwd()
 os.chdir(tempfile.mkdtemp())  # never touch the real data folder
 import sys; sys.path.insert(0, str(SRC))
 import app
-DATA = app.D.resolve()
 os.chdir(OLD)
-app.D = DATA
 
 FORM = "<form><input name=u><input type=password></form>"
 PAGES = {  # path: (status, body)
@@ -33,12 +31,20 @@ PAGES = {  # path: (status, body)
     "/geo": (451, "Unavailable"),
     "/expired": (200, "This domain has expired"),
     "/down": (503, "Service down"),
+    "/accounts/login": (200, FORM),
+    "/footer": (200, "<p>" + "filler words " * 600 + "</p><p>Write to help@demo-shop.example or 90000 00001</p>"),
+    "/card": (200, "<form><input autocomplete=cc-number><button>Submit</button></form>"),
+    "/newuser": (200, "<form><input type=password><input type=password><button>Submit</button></form>"),
+    "/claims": (200, "<p>Hello</p><p>Guaranteed return, limited time</p>"),
 }
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        hop = {"/r1": "/r2", "/r2": "/ok"}.get(self.path)
+        if self.path == "/slow":
+            time.sleep(28)
+            return
+        hop = {"/r1": "/r2", "/r2": "/ok", "/profile": "/accounts/login"}.get(self.path)
         if hop:
             self.send_response(302); self.send_header("Location", hop); self.end_headers(); return
         status, body = PAGES.get(self.path, (404, ""))
@@ -90,7 +96,26 @@ class Web(unittest.TestCase):
         r = self.visit("/r1")
         self.assertEqual([u.replace(self.base, "") for u in r["redirect_chain"]], ["/r1", "/r2", "/ok"])
         self.assertEqual((r["final_url"], r["http"]), (self.base + "/ok", 200))
-        self.assertEqual(hashlib.sha256((DATA / (r["shot"] + ".png")).read_bytes()).hexdigest(), r["shot"])
+        self.assertEqual(hashlib.sha256((app.D / (r["shot"] + ".png")).read_bytes()).hexdigest(), r["shot"])
+
+    def test_login_wall_claims_protocol(self):
+        self.assertEqual(self.visit("/profile")["failure_reason"], "Login required")
+        r = self.visit("/claims")
+        self.assertEqual(r["suspicious_claims"], ["Guaranteed return, limited time"])
+        self.assertEqual((r["protocol"], r["url_visited"]), ("HTTP", self.base + "/claims"))
+        social = app.analyse(self.base + "/ok", "127.0.0.1", website=False)
+        self.assertNotIn("ip", social)
+        self.assertIn("shot", social)
+
+    def test_timeout(self):
+        self.assertEqual(self.visit("/slow")["failure_reason"], "Timeout")
+
+    def test_contacts_and_forms(self):
+        r = self.visit("/footer")
+        self.assertEqual(r["contacts"], ["help@demo-shop.example", "90000 00001"])
+        self.assertEqual(r["pages"], ["contact"])
+        self.assertEqual(self.visit("/card")["pages"], ["payment"])
+        self.assertEqual(self.visit("/newuser")["pages"], ["login", "registration"])
 
     def test_browser_missing(self):
         from playwright.sync_api._generated import BrowserType
