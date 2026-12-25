@@ -1,0 +1,42 @@
+{
+ "upi": [
+  "\\bupi\\b|@ok\\w+|@ybl",
+  15
+ ],
+ "crypto": [
+  "bitcoin|usdt|crypto",
+  25
+ ],
+ "gift card": [
+  "gift ?card",
+  25
+ ],
+ "bank transfer": [
+  "account number|ifsc|imps|neft",
+  15
+ ],
+ "urgency": [
+  "urgent|within \\d+ (hours|minutes)|limited time",
+  10
+ ],
+ "unrealistic returns": [
+  "guaranteed (return|profit)|double your",
+  25
+ ],
+ "asks OTP/password": [
+  "\\botp\\b|password|cvv",
+  20
+ ],
+ "blacklisted": [
+  "$^",
+  40
+ ],
+ "look-alike": [
+  "$^",
+  25
+ ],
+ "new domain (<90 days)": [
+  "$^",
+  20
+ ]
+}
