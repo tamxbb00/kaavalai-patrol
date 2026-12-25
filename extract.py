@@ -187,3 +187,39 @@ def extract(text, ask=ask_ollama, use_ai=True):
             if not any(short in f["value"].lower() for f in found):
                 found.append({"type": t, "value": v, "source": "ai"})
     return {"indicators": found, "ai_error": error}
+
+
+# ---- used by the website (app.py) ----
+HANDLE_COLUMNS = (("insta", "instagram_handle"), ("telegram", "telegram_username"),
+                  ("facebook", "facebook_profile"))
+
+
+def fields(row):
+    """Only the complaint text and suspect columns, never the victim's columns."""
+    return {c: str(v).strip() for c, v in row.items()
+            if str(v).strip() and re.search("additional|suspect", c, re.I)}
+
+
+def find(cols, ask=ask_ollama, use_ai=True):
+    """Return ({(type, value): {"field", "found_by"}}, ai_status)."""
+    out, errors = {}, []
+    for column, text in cols.items():
+        name = column.lower()
+        free = any(w in name for w in ("additional", "name", "address"))
+        result = extract(text if "additional" in name else f"{column}: {text}", ask, use_ai and free)
+        if result["ai_error"]:
+            errors.append(result["ai_error"])
+        items = result["indicators"]
+        # a bare username in a suspect column: the header says what it is
+        if not items and "suspect" in name and re.fullmatch(r"@?[A-Za-z_][\w.]{2,39}", text):
+            kind = next((k for w, k in HANDLE_COLUMNS if w in name), "")
+            if kind:
+                items = [{"type": kind, "value": "@" + text.lstrip("@").lower(), "source": "pattern"}]
+        for i in items:
+            by = "local AI (verify)" if i["source"] == "ai" else "pattern"
+            out.setdefault((i["type"], i["value"]), {"field": column, "found_by": by})
+    # one row per website: drop the bare domain when its URL is also listed
+    hosts = {v.split("//")[-1].split("/")[0].split("?")[0] for t, v in out if t == "url"}
+    out = {k: m for k, m in out.items() if not (k[0] == "domain" and k[1] in hosts)}
+    status = "off" if not use_ai else "unavailable: " + errors[0] if errors else "ok"
+    return out, status

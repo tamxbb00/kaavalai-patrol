@@ -1,9 +1,9 @@
 import csv,io,re,json,sqlite3,hashlib,socket,ssl,ipaddress,difflib,html,datetime as dt
 from pathlib import Path
 from urllib.parse import urlparse
-import pandas as pd, requests
+import pandas as pd, requests, tempfile
 from docx import Document
-from fastapi import FastAPI,UploadFile,Form
+from fastapi import FastAPI,UploadFile,Form,Request
 from fastapi.responses import HTMLResponse,RedirectResponse,FileResponse,Response
 
 D=Path("data");D.mkdir(exist_ok=True)
@@ -11,7 +11,8 @@ db=sqlite3.connect(D/"patrol.db",check_same_thread=False)
 db.execute("create table if not exists ind(id integer primary key,complaint,type,value,info text default '{}',review default 'Pending',category default '',remarks default '',unique(complaint,type,value))")
 from classify import classify,TYPES
 from extract import fields,find
-from intel import status,failure,assess,notice_lines
+from intel import status,failure,assess,notice_lines,can_notice,record
+import ingest
 app=FastAPI();e=lambda x:html.escape(str(x))
 
 def cfg(name,default):
@@ -68,10 +69,14 @@ def analyse(url,dom):
 
 @app.post("/upload")
 def upload(file:UploadFile,live:str=Form("")):
-    raw=io.BytesIO(file.file.read())
-    df=(pd.read_excel if file.filename.lower().endswith("xlsx") else pd.read_csv)(raw,dtype=str).fillna("")
-    for n,row in df.iterrows():
-        cid=next((row[c] for c in df.columns if "complaint" in c.lower() and "id" in c.lower()),f"{file.filename}:{n+2}")
+    suffix=Path(file.filename or "").suffix.lower()
+    with tempfile.TemporaryDirectory() as folder:
+        p=Path(folder)/("upload"+suffix);p.write_bytes(file.file.read())
+        try:headers,records=ingest.read_rows(p)   # skips title rows above the header
+        except Exception as x:return Response(f"Could not read the file: {x}",400)
+    ref=ingest.pick_columns(headers)[0]
+    for n,row in enumerate(records,1):
+        cid=str(row.get(ref) or "").strip() or f"{file.filename}:row-{n}"
         cols=fields(row);text=" ".join(cols.values())
         try: ai=classify(text)
         except Exception as x: ai={"reason":"AI unavailable: "+type(x).__name__}
@@ -87,6 +92,7 @@ def upload(file:UploadFile,live:str=Form("")):
                 info|=assess(text,info)
             else:
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
+            info|={"complaint_text":text,"ai_type":cat}
             db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|meta|{"ai_extraction":ai_status,"ai_reason":ai.get("reason","")}),cat))
     db.commit();return RedirectResponse("/",303)
 
@@ -95,10 +101,14 @@ def home():
     rows=""
     for i,c,t,v,info,rv,cat,rm in db.execute("select * from ind order by id desc"):
         f=json.loads(info);shot=f"<br><a href='/shot/{f['shot']}'>screenshot</a>" if "shot" in f else ""
-        det=e(json.dumps({k:x for k,x in f.items() if k!="text"},indent=1))
-        act=f"""<form method=post action=/review/{i}><select name=review><option>{e(rv)}<option>Confirmed<option>Rejected<option>Needs examination<option>Benign</select>
-<input name=category placeholder=Category value="{e(cat)}"><input name=remarks placeholder=Remarks value="{e(rm)}"><button>Save</button></form>"""
-        if rv=="Confirmed" and t in("url","domain"):act+=f"<a href=/notice/{i}>Draft notice</a>"
+        det=e(json.dumps({k:x for k,x in f.items() if k not in("text","complaint_text","flag_details")},indent=1))
+        opt=lambda items,now:"".join(f"<option{' selected' if x==now else ''}>{e(x)}</option>" for x in items)
+        flags="".join(f"<div>{e(h['flag'])}: <small>{e(h['reason'])}</small> <select name=flag{n}>{opt(('Pending','Confirmed','Rejected'),h['officer'])}</select></div>"
+            for n,h in enumerate(f.get("flag_details",[])))
+        act=f"""<form method=post action=/review/{i}>{flags}<select name=review>{opt(('Pending','Confirmed','Rejected','Needs examination','Benign'),rv)}</select>
+<select name=category><option value="">Category</option>{opt(TYPES,cat)}</select>
+<input name=evidence placeholder="Supporting evidence" value="{e(f.get('evidence',''))}"><input name=remarks placeholder=Remarks value="{e(rm)}"><button>Save</button></form>"""
+        if can_notice((i,c,t,v,info,rv,cat,rm)):act+=f"<a href=/notice/{i}>DOCX notice</a> <a href=/pdf/{i}>PDF notice</a>"
         rows+=f"<tr><td>{e(c)}<td>{e(t)}<td>{e(v)}{shot}<td>{f.get('score','')} {f.get('level','')}<details><summary>details</summary><pre>{det}</pre></details><td>{act}"
     return f"""<meta charset=utf-8><style>body{{font-family:sans-serif;margin:20px}}td{{border:1px solid #ccc;padding:6px;vertical-align:top;word-break:break-all}}</style>
 <h2>KaavalAI Cyber Patrol</h2><form method=post action=/upload enctype=multipart/form-data><input type=file name=file required>
@@ -106,26 +116,35 @@ def home():
 <tr><td>Complaint<td>Type<td>Value<td>Risk<td>Officer review{rows}</table>"""
 
 @app.post("/review/{i}")
-def review(i:int,review:str=Form(),category:str=Form(""),remarks:str=Form("")):
-    db.execute("update ind set review=?,category=?,remarks=? where id=?",(review,category,remarks,i));db.commit()
-    return RedirectResponse("/",303)
+async def review(i:int,q:Request):
+    form=await q.form()
+    row=db.execute("select info,category from ind where id=?",(i,)).fetchone()
+    verdict=form.get("review","")
+    if not row or verdict not in("Pending","Confirmed","Rejected","Needs examination","Benign"):return Response("Bad request",400)
+    f=json.loads(row[0]);f["evidence"]=form.get("evidence","").strip()
+    for n,h in enumerate(f.get("flag_details",[])):
+        if form.get(f"flag{n}") in("Pending","Confirmed","Rejected"):h["officer"]=form[f"flag{n}"]
+    cat=form.get("category","")
+    db.execute("update ind set review=?,category=?,remarks=?,info=? where id=?",
+        (verdict,cat if cat in TYPES else "",form.get("remarks",""),json.dumps(f),i))
+    db.commit();return RedirectResponse("/",303)
 @app.get("/shot/{h}")
 def shot(h:str):
     return FileResponse(D/(h+".png")) if re.fullmatch("[0-9a-f]{64}",h) else Response(status_code=404)
 @app.get("/notice/{i}")
 def notice(i:int):
-    r=db.execute("select * from ind where id=? and review='Confirmed'",(i,)).fetchone()
-    if not r:return Response("Officer confirmation required",403)
+    r=db.execute("select * from ind where id=?",(i,)).fetchone()
+    if not r or not can_notice(r):return Response("Officer must confirm and choose a fraud category",403)
     f=json.loads(r[4]);d=Document();d.add_heading("DRAFT - Notice under Section 79(3)(b), IT Act, 2000",1)
     for line in notice_lines(r,f):d.add_paragraph(line)
     p=D/f"notice_{i}.docx";d.save(p);return FileResponse(p,filename=p.name)
+def records():
+    return [record(r,json.loads(r[4])) for r in db.execute("select * from ind where type in('url','domain')")]
+def safe(x):   # stop spreadsheet formula injection
+    return "'"+x if isinstance(x,str) and x.startswith(("=","+","-","@")) else x
 @app.get("/export")
 def export():
-    s=io.StringIO();w=csv.writer(s)
-    cols="domain final_url status blacklist dates ip network failure_reason pages payments flags flag_count criteria_applicable red_flag_percent score level payment_risk shot time".split()
-    w.writerow(["complaint","type","value","website_type","verification","remarks",*cols])
-    for r in db.execute("select * from ind"):
-        f=json.loads(r[4])
-        row=[r[1],r[2],r[3],r[6],r[5],r[7],*[json.dumps(x) if isinstance(x:=f.get(k,""),(dict,list)) else x for k in cols]]
-        w.writerow(["'"+x if str(x).startswith(("=","+","-","@")) else x for x in row])
-    return Response(s.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=patrol.csv"})
+    s=io.StringIO();rows=records()
+    w=csv.writer(s);w.writerow(rows[0].keys() if rows else ["No websites yet"])
+    for r in rows:w.writerow([safe(x) for x in r.values()])
+    return Response("\ufeff"+s.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=patrol.csv"})

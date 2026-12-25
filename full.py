@@ -4,8 +4,8 @@ from reportlab.platypus import SimpleDocTemplate,Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from fastapi import Request
 from fastapi.responses import HTMLResponse,Response,RedirectResponse
-from app import app,db,analyse,e,D
-from intel import assess,notice_lines
+from app import app,db,analyse,e,D,records,safe
+from intel import assess,notice_lines,can_notice
 
 db.execute("create table if not exists alert(t,domain,change)")
 db.execute("create table if not exists audit(t,action,prev,hash)")
@@ -66,9 +66,10 @@ def deep(dom):
     with LOCK:
         for k in("ip","final_url","http","title","text_hash","error"):
             if "checked" in old and old.get(k)!=new.get(k):db.execute("insert into alert values(?,?,?)",(new["time"],dom,f"{k}: {old.get(k)} -> {new.get(k)}"))
-        for i,_,info in rows:
+        for i,_,_ in rows:
+            info=db.execute("select info from ind where id=?",(i,)).fetchone()[0]   # keep officer edits made meanwhile
             base={k:v for k,v in json.loads(info).items() if k!="error"}
-            merged=base|new|{"checked":True};merged|=assess("",merged) if "shot" in new else {}
+            merged=base|new|{"checked":True};merged|=assess(base.get("complaint_text",""),merged) if "shot" in new else {}
             db.execute("update ind set info=? where id=?",(json.dumps(merged),i))
         db.commit()
 
@@ -98,7 +99,7 @@ def tools():
     shared=[(k,", ".join(sorted({c for c,_ in v}))) for k,v in links.items() if len({c for c,_ in v})>1 or len({d for _,d in v if d})>1]
     btn="".join(f"<form method=post action=/deep style=display:inline><input type=hidden name=domain value='{e(d)}'><button>Deep check {e(d)}</button></form> " for d in doms)
     pay=[(d,", ".join(p["modes"]),", ".join(p["upi_ids"]),p["payment_risk"]) for d,f in doms.items() if (p:=f.get("payments"))]
-    pdfs="".join(f"<a href=/pdf/{r[0]}>PDF notice {e(r[3])}</a><br>" for r in rows if r[5]=="Confirmed" and r[2] in("url","domain"))
+    pdfs="".join(f"<a href=/pdf/{r[0]}>PDF notice {e(r[3])}</a><br>" for r in db.execute("select * from ind") if can_notice(r))
     return f"""<meta charset=utf-8><h2>KaavalAI Tools</h2><p><a href=/>Back</a> | <a href=/xlsx>Export XLSX</a>
 <p>{len(rows)} indicators, {len(doms)} domains, {sum(f.get('score',0)>=50 for f in doms.values())} high risk
 <h3>Deep check (uses internet)</h3>{btn}<h3>Payment analysis</h3>{table(["Domain","Modes","UPI IDs","Risk %"],pay)}
@@ -113,15 +114,14 @@ async def run_deep(q:Request):
 
 @app.get("/xlsx")
 def xlsx():
-    b=io.BytesIO();df=pd.read_sql("select * from ind",db)
-    df=df.map(lambda x:"'"+x if isinstance(x,str) and x.startswith(("=","+","-","@")) else x)
-    df.to_excel(b,index=False)
+    b=io.BytesIO()
+    pd.DataFrame([{k:safe(v) for k,v in r.items()} for r in records()]).to_excel(b,index=False)
     return Response(b.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename=patrol.xlsx"})
 
 @app.get("/pdf/{i}")
 def pdf(i:int):
-    r=db.execute("select * from ind where id=? and review='Confirmed'",(i,)).fetchone()
-    if not r:return Response("Officer confirmation required",403)
+    r=db.execute("select * from ind where id=?",(i,)).fetchone()
+    if not r or not can_notice(r):return Response("Officer must confirm and choose a fraud category",403)
     f=json.loads(r[4]);s=getSampleStyleSheet();b=io.BytesIO()
     lines=notice_lines(r,f)
     SimpleDocTemplate(b).build([Paragraph("DRAFT - Notice under Section 79(3)(b), IT Act, 2000",s["Title"])]+[Paragraph(e(x),s["BodyText"]) for x in lines])

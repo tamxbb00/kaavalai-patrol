@@ -1,46 +1,52 @@
-import os
-import tempfile
-import unittest
+"""End-to-end test of the main website with made-up data, in a temporary folder."""
+import io, os, shutil, sys, tempfile, unittest
+from pathlib import Path
 
+SRC = Path(__file__).resolve().parent
+TMP = tempfile.mkdtemp()
+for name in ("rules.json", "flags.json"):
+    if (SRC / name).exists():
+        shutil.copy(SRC / name, TMP)
+os.chdir(TMP)  # never touch the real data folder
+sys.path.insert(0, str(SRC))
+
+import requests
+def no_ai(*a, **k): raise OSError("AI off in tests")
+requests.post = no_ai
+import urllib.request
+urllib.request.urlopen = no_ai
+
+from openpyxl import load_workbook
 from fastapi.testclient import TestClient
+from ui import app
+from full import db, PW
 
-import page
+CSV = ("NCRP export (made-up)\n"
+       "Acknowledgement No,Victim Mobile,Crime Additional Information,Suspect Social Media ID\n"
+       "A1,9000000009,guaranteed return on www.demo-invest.top pay demo@ybl urgent,facebook.com/demo.page\n")
 
-HEAD = "Acknowledgement No,Crime Additional Information\n"
 
-
-class Page(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        page.DB = os.path.join(self.dir.name, "t.db")
-        self.c = TestClient(page.app)
-
-    def tearDown(self):
-        self.dir.cleanup()
-
-    def send(self, text, name="a.csv"):
-        return self.c.post("/upload", files={"file": (name, (HEAD + text).encode())})
-
-    def test_history_across_days_and_review(self):
-        self.send("D1,paid demo@ybl\n")
-        r = self.send("D2,paid demo@ybl\n")
-        self.assertIn("D1, D2", r.text)
-        self.c.post("/review", data={"row_id": 1, "status": "rejected"})
-        self.send("D1,paid demo@ybl\n")  # same day again
-        html = self.c.get("/").text
-        self.assertIn("All indicators (2)", html)
-        self.assertIn('class="rejected"', html)
-        self.assertIn("None yet", html)
-
-    def test_bad_file_and_html_escaped(self):
-        self.assertEqual(self.send("x", "a.txt").status_code, 400)
-        r = self.send("<script>alert(1)</script>,paid demo@ybl\n")
-        self.assertNotIn("<script>", r.text)
-
-    def test_other_site_blocked(self):
-        r = self.c.post("/review", data={"row_id": 1, "status": "confirmed"},
-                        headers={"origin": "http://evil.example"})
-        self.assertEqual(r.status_code, 403)
+class Site(unittest.TestCase):
+    def test_flow(self):
+        c = TestClient(app)
+        c.post("/login", data={"user": "officer", "password": PW.read_text()})
+        r = c.post("/upload", files={"file": ("a.csv", CSV.encode())})
+        self.assertIn("demo-invest.top", r.text)
+        self.assertNotIn("9000000009", r.text)
+        i = db.execute("select id from ind where type='url'").fetchone()[0]
+        self.assertEqual(c.get(f"/notice/{i}").status_code, 403)
+        form = {"review": "Confirmed", "category": "", "flag0": "Confirmed", "evidence": "seen by officer"}
+        c.post(f"/review/{i}", data=form)
+        self.assertEqual(c.get(f"/pdf/{i}").status_code, 403)  # no category yet
+        c.post(f"/review/{i}", data=form | {"category": "Fake investment/trading website"})
+        self.assertEqual(c.get(f"/notice/{i}").status_code, 200)
+        self.assertEqual(c.get(f"/pdf/{i}").status_code, 200)
+        out = c.get("/export").text
+        for part in ("A1", "Action Recommended", "Notice", "UPI"):
+            self.assertIn(part, out)
+        sheet = load_workbook(io.BytesIO(c.get("/xlsx").content)).active
+        self.assertEqual(sheet.max_row, 2)
+        self.assertEqual(c.get("/tools").status_code, 200)
 
 
 if __name__ == "__main__":

@@ -60,6 +60,7 @@ def rules():
     return json.loads(p.read_text())
 
 def assess(text,i):
+    old={h["flag"]:h["officer"] for h in i.get("flag_details",[])}
     visited="shot" in i
     body=text+" "+i.get("text","")
     upi=set(re.findall(r"\b[\w.-]{2,}@[a-z]{2,}\b(?!\.\w)",body,re.I))
@@ -78,7 +79,7 @@ def assess(text,i):
         else:
             m=re.search(p,body,re.I);why=f"text contains '{m.group()}'" if m else ""
         applicable+=1;possible+=w
-        if why:hit.append({"flag":name,"group":group,"reason":why,"weight":w,"officer":"Pending"});total+=w
+        if why:hit.append({"flag":name,"group":group,"reason":why,"weight":w,"officer":old.get(name,"Pending")});total+=w
     score=min(100,total)
     pay=[h for h in hit if h["group"]=="payment"]
     return {"score":score,"level":"Critical" if score>=75 else "High" if score>=50 else "Medium" if score>=25 else "Low",
@@ -86,13 +87,70 @@ def assess(text,i):
      "red_flag_percent":round(100*total/possible) if possible else 0,"payment_flags":len(pay),
      "payment_risk":min(100,sum(h["weight"] for h in pay))}
 
-WHY={"Phishing website":"collects credentials or financial data by deception",
- "Fake investment/trading website":"solicits money on false promises of returns",
- "Impersonation website":"impersonates a genuine organisation or person"}
+NO_NOTICE=("","Benign/legitimate website","Undetermined")
+NOTICE_TYPES=("url","domain","instagram_profile","instagram_handle","facebook_profile","facebook_page",
+ "facebook_group","telegram_username","telegram_group","whatsapp_number","whatsapp_group","whatsapp_link","social_url","payment_link")
+
+# Draft wording only: a legal officer must review it. First key found in the category wins.
+TEMPLATES={
+ "Phishing":"appears to collect credentials or financial data by deception",
+ "social-media/login":"appears to imitate a login page to collect credentials",
+ "government":"appears to pose as a Government service or authority",
+ "banking":"appears to pose as a bank or financial institution",
+ "Impersonation":"appears to impersonate a genuine organisation or person",
+ "customer-care":"appears to pose as customer support in order to deceive users",
+ "investment":"appears to solicit money on false promises of investment returns",
+ "Cryptocurrency":"appears to solicit virtual-asset payments by deception",
+ "loan":"appears to offer loans by deception and seek money or personal data",
+ "job":"appears to offer employment by deception and seek money or personal data",
+ "shopping":"appears to take payment for goods by deception",
+ "Malware":"appears to distribute malicious software",
+ "Gambling":"appears to promote gambling or betting that may not be permitted",
+ "Illegal content":"appears to host unlawful content",
+ "payment":"appears to collect fraudulent payments"}
+
+def can_notice(r):
+    return r[5]=="Confirmed" and r[2] in NOTICE_TYPES and r[6] not in NO_NOTICE
+
 def notice_lines(r,f):
+    why=next((w for k,w in TEMPLATES.items() if k.lower() in r[6].lower()),"is reported as being used to commit cyber fraud")
+    flags=[h for h in f.get("flag_details",[]) if h.get("officer")=="Confirmed"]
     return [f"Date: {dt.date.today()}","To: [Intermediary / Nodal Officer]",f"Complaint: {r[1]}",f"URL/Identifier: {r[3]}",
      f"Final URL: {f.get('final_url','not captured')}",f"Officer-approved category: {r[6]}",
-     f"Justification: the reported resource appears to be one that {WHY.get(r[6],'is being used to commit cyber fraud')}.",
-     *[f"Indicator: {h['flag']} ({h['reason']})" for h in f.get("flag_details",[])],
+     f"Justification: on officer review, the reported resource {why}.",
+     *([f"Officer-confirmed indicator: {h['flag']} ({h['reason']})" for h in flags] or ["No individual indicator has been confirmed."]),
+     f"Supporting evidence: {f.get('evidence') or 'none recorded'}",
      f"Officer remarks: {r[7]}",f"Captured: {f.get('time','not captured')}",f"Screenshot SHA-256: {f.get('shot','not captured')}",
      "You are requested to remove or disable access to the above, as per applicable law.","[Legal review required] [Name, designation, signature]"]
+
+MODES={"UPI":r"\bupi\b|@ybl|@ok\w+|@paytm","Card":r"credit card|debit card|\bcvv\b","Bank transfer":r"ifsc|imps|neft|rtgs",
+ "Net banking":r"net ?banking","Wallet":r"wallet|phonepe","Crypto":r"bitcoin|usdt|\bbtc\b","Gift card":r"gift ?card"}
+GATEWAY=r"razorpay|payu|cashfree|stripe|paypal|instamojo"
+
+def record(r,f):
+    """One row of the consolidated record in section C of the requirement."""
+    text=f.get("complaint_text","")+" "+f.get("text","")
+    flags=[h for h in f.get("flag_details",[]) if h.get("officer")!="Rejected"]
+    pay=[h["flag"] for h in flags if h["group"]=="payment"]
+    web=[h["flag"] for h in flags if h["group"]!="payment"]
+    level=f.get("blacklist",{}).get("level","Unknown")
+    reg=f.get("dates",{}).get("registration")
+    gateway=sorted({m.lower() for m in re.findall(GATEWAY,text,re.I)})
+    action=("Monitor" if r[5] in("Rejected","Benign") else "Notice" if can_notice(r)
+            else "Verify" if flags else "Monitor")
+    yes=lambda x:"Yes" if x else "No"
+    return {"Complaint ID":r[1],"URL":r[3],"Final URL":f.get("final_url",""),"Domain":f.get("domain",""),
+     "Website Type (AI)":f.get("ai_type",""),"Officer Category":r[6] if r[5]=="Confirmed" else "",
+     "Fraud Type (AI reason)":f.get("ai_reason",""),
+     "Blacklist Status":"Yes" if level=="Confirmed Blacklisted" else "No" if level=="Not Found" else "Unknown",
+     "Blacklist Source":f.get("blacklist",{}).get("source",""),
+     "Domain Age (days)":(dt.date.today()-dt.date.fromisoformat(reg[:10])).days if reg else "",
+     "Hosting/IP":" ".join(filter(None,[f.get("ip",""),str((f.get("network",{}).get("hosting") or {}) and f.get("network",{}).get("hosting",""))])),
+     "Payment Mode":", ".join(k for k,p in MODES.items() if re.search(p,text,re.I)),
+     "Payment Gateway":", ".join(gateway) or "Not Identified",
+     "Anonymous Transfer":yes({"Anonymous fund transfer","Crypto payment request","Gift card/voucher request"}&set(pay)),
+     "Suspicious Payment Indicator":yes(pay),
+     "Payment Red Flags":f"{len(pay)}: {', '.join(pay)}","Website Red Flags":f"{len(web)}: {', '.join(web)}",
+     "Red-Flag Percentage":f.get("red_flag_percent",""),"Risk Level":f.get("level",""),
+     "AI Confidence":"Not measured","Evidence Available":yes(f.get("shot") or f.get("evidence")),
+     "Human Verification":r[5],"Reviewer Remarks":r[7],"Action Recommended":action,"Date/Time":f.get("time","")}
