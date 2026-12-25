@@ -86,10 +86,10 @@ def set_list(d,choice,reason=""):
         elif name=="whitelist":rows.pop(d,None)
         if rows!=before:save(name,rows)
 
-FAIL=[("DNS resolution failure","ERR_NAME|DNS failure"),("Timeout","Timeout|TIMED_OUT"),("SSL certificate error","ERR_CERT|ERR_SSL"),
- ("CAPTCHA/bot protection","captcha|verify you are human|just a moment"),("Account suspended","account (has been )?suspended"),
- ("Private profile","this account is private"),("Geo-blocked","not available in your (country|region)"),("Domain expired","domain (name )?(has )?expired"),
- ("Access denied","access denied|HTTP 403"),("Page unavailable","page not found|HTTP (404|410|5\\d\\d)|ERR_CONNECTION"),("Login required","log ?in to (continue|view)")]
+FAIL=[("Browser not available","BrowserType\\.launch|Executable doesn't exist"),("DNS resolution failure","ERR_NAME|DNS failure"),("Timeout","Timeout|TIMED_OUT"),("SSL certificate error","ERR_CERT|ERR_SSL"),
+ ("CAPTCHA/bot protection","(complete|solve) the captcha|captcha (challenge|verification)|verify (that )?you are (a )?human|are you a robot|checking your browser|just a moment"),("Account suspended","account (has been )?suspended"),
+ ("Private profile","this account is private"),("Geo-blocked","HTTP 451|not available in your (country|region)"),("Domain expired","domain (name )?(has )?expired"),
+ ("Access denied","access denied|HTTP 403"),("Page unavailable","page not found|HTTP (404|410|5\\d\\d)|ERR_CONNECTION"),("Login required","HTTP 401|log ?in to (continue|view)")]
 def failure(i):
     s=f"{i.get('error','')} HTTP {i.get('http','')} {i.get('title','')} {i.get('text','')[:600]}"
     return next((n for n,p in FAIL if re.search(p,s,re.I)),"")

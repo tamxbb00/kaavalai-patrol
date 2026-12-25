@@ -64,7 +64,8 @@ def analyse(url,dom):
             b.close()
     except Exception as x:i["error"]=str(x).split("\n")[0][:200]
     i["failure_reason"]=failure(i)
-    i["pages"]=[n for n,p in (("login","log ?in|sign ?in"),("payment","pay now|checkout|upi"),("contact","contact us|helpline|customer care"),("registration","register|sign ?up")) if re.search(p,i.get("text",""),re.I)]
+    i["pages"]=[n for n,p in (("login",r"\b(log ?in|sign ?in)\b"),("payment",r"\b(pay now|proceed to pay|checkout|upi|scan[^.\n]{0,20}\bqr)\b"),("contact",r"\b(contact us|helpline|customer care)\b"),("registration",r"\b(register|sign ?up|create (an )?account)\b"))
+        if re.search(p,i.get("text",""),re.I) or (n=="login" and i.get("password_field"))]
     return i
 
 @app.post("/upload")
