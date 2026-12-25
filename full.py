@@ -5,6 +5,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from fastapi import Request
 from fastapi.responses import HTMLResponse,Response,RedirectResponse
 from app import app,db,analyse,e,D
+from intel import assess,notice_lines
 
 db.execute("create table if not exists alert(t,domain,change)")
 db.execute("create table if not exists audit(t,action,prev,hash)")
@@ -67,7 +68,8 @@ def deep(dom):
             if "checked" in old and old.get(k)!=new.get(k):db.execute("insert into alert values(?,?,?)",(new["time"],dom,f"{k}: {old.get(k)} -> {new.get(k)}"))
         for i,_,info in rows:
             base={k:v for k,v in json.loads(info).items() if k!="error"}
-            db.execute("update ind set info=? where id=?",(json.dumps(base|new|{"checked":True}),i))
+            merged=base|new|{"checked":True};merged|=assess("",merged) if "shot" in new else {}
+            db.execute("update ind set info=? where id=?",(json.dumps(merged),i))
         db.commit()
 
 def watch():
@@ -121,7 +123,6 @@ def pdf(i:int):
     r=db.execute("select * from ind where id=? and review='Confirmed'",(i,)).fetchone()
     if not r:return Response("Officer confirmation required",403)
     f=json.loads(r[4]);s=getSampleStyleSheet();b=io.BytesIO()
-    lines=[f"Date: {dt.date.today()}","To: [Intermediary / Nodal Officer]",f"Complaint: {r[1]}",f"URL/Identifier: {r[3]}",f"Category: {r[6]}",
-      f"Officer remarks: {r[7]}",f"Screenshot SHA-256: {f.get('shot','not captured')}","You are requested to remove or disable access to the above, as per applicable law.","[Legal review required] [Name, designation, signature]"]
+    lines=notice_lines(r,f)
     SimpleDocTemplate(b).build([Paragraph("DRAFT - Notice under Section 79(3)(b), IT Act, 2000",s["Title"])]+[Paragraph(e(x),s["BodyText"]) for x in lines])
     return Response(b.getvalue(),media_type="application/pdf",headers={"Content-Disposition":f"attachment; filename=notice_{i}.pdf"})

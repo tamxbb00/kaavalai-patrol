@@ -1,0 +1,87 @@
+{
+ "Anonymous fund transfer": [
+  "payment",
+  "bitcoin|usdt|crypto|gift ?card|western union",
+  20
+ ],
+ "Personal account requested": [
+  "payment",
+  "personal (account|upi)|my (account|upi)|gpay (me|to)",
+  20
+ ],
+ "Multiple UPI IDs/accounts": [
+  "payment",
+  "@multi_upi",
+  15
+ ],
+ "UPI ID on a personal handle": [
+  "payment",
+  "\\b[6-9]\\d{9}@[a-z]+",
+  15
+ ],
+ "Crypto payment request": [
+  "payment",
+  "bitcoin|usdt|wallet address",
+  20
+ ],
+ "Gift card/voucher request": [
+  "payment",
+  "gift ?card|voucher code",
+  25
+ ],
+ "QR code payment": [
+  "payment",
+  "scan (the |this )?qr|qr code",
+  10
+ ],
+ "Redirects to another domain": [
+  "website",
+  "@redirect",
+  10
+ ],
+ "Recently registered domain": [
+  "domain",
+  "@new",
+  20
+ ],
+ "Look-alike domain": [
+  "domain",
+  "@variants",
+  20
+ ],
+ "Blacklist match": [
+  "correlation",
+  "@blacklist",
+  30
+ ],
+ "Previously reported/actioned": [
+  "correlation",
+  "@past",
+  20
+ ],
+ "Unrealistic offer or returns": [
+  "content",
+  "guaranteed (return|profit|income)|double your|\\d+% (daily|return)|daily \\d+%",
+  25
+ ],
+ "Urgent payment demand": [
+  "content",
+  "urgent|within \\d+ (hours|minutes)|limited time|last chance",
+  10
+ ],
+ "Asks for sensitive information": [
+  "content",
+  "\\botp\\b|\\bcvv\\b|\\bpin\\b|password|aadhaar|pan card",
+  20
+ ],
+ "Login/credential form": [
+  "content",
+  "@password",
+  15
+ ],
+ "Government/bank identity claim": [
+  "content",
+  "rbi approved|government of india|income tax refund|kyc (update|expired)",
+  20
+ ]
+}

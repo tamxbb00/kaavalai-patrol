@@ -1,7 +1,6 @@
 import json, requests
 
-TYPES = ["Phishing", "Fake investment", "Fake job", "Fake loan",
-         "Fake shopping", "Impersonation", "Undetermined"]
+TYPES = ['Phishing website', 'Fake website', 'Impersonation website', 'Fake government website', 'Fake banking/financial website', 'Fake investment/trading website', 'Fake loan website', 'Fake job/recruitment website', 'Fake e-commerce/shopping website', 'Fake customer-care/support website', 'Fake service-provider website', 'Fake social-media/login website', 'Malware/malicious download website', 'Gambling/betting-related website', 'Illegal content website', 'Fraudulent payment website', 'Cryptocurrency scam website', 'Other cyber-fraud website', 'Benign/legitimate website', 'Scam/fraud landing page', 'Undetermined']
 
 def classify(text):
     prompt = f"""Classify this cybercrime complaint.

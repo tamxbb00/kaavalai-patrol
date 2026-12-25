@@ -10,6 +10,8 @@ D=Path("data");D.mkdir(exist_ok=True)
 db=sqlite3.connect(D/"patrol.db",check_same_thread=False)
 db.execute("create table if not exists ind(id integer primary key,complaint,type,value,info text default '{}',review default 'Pending',category default '',remarks default '',unique(complaint,type,value))")
 from classify import classify,TYPES
+from extract import fields,find
+from intel import status,failure,assess,notice_lines
 app=FastAPI();e=lambda x:html.escape(str(x))
 
 def cfg(name,default):
@@ -22,17 +24,6 @@ RULES=lambda:json.loads(cfg("rules.json",json.dumps({
  "unrealistic returns":[r"guaranteed (return|profit)|double your",25],"asks OTP/password":[r"\botp\b|password|cvv",20],
  "blacklisted":["$^",40],"look-alike":["$^",25],"new domain (<90 days)":["$^",20]},indent=1)))
 
-PAT={"url":r"(?:https?://|www\.)[^\s,;\"'<>]+","email":r"[\w.+-]+@[\w-]+\.[a-z]{2,}",
- "upi":r"\b[\w.-]{2,}@[a-z]{2,}\b(?!\.\w)","phone":r"(?<!\d)(?:\+?91[- ]?)?[6-9]\d{9}(?!\d)",
- "telegram/whatsapp":r"(?:t\.me|wa\.me|chat\.whatsapp\.com)/[\w+-]+","handle":r"(?<![\w.])@[A-Za-z]\w{3,}(?![\w.])",
- "domain":r"(?<![@\w.-])(?:[a-z0-9-]+\.)+(?:com|in|net|org|xyz|top|info|online|site|shop|co|io|live)\b"}
-def extract(text):
-    out=set()
-    for t,p in PAT.items():
-        for v in re.findall(p,text,re.I):
-            v=v.rstrip(".)/")
-            out.add((t,v if t=="url" else v.lower()))
-    return out
 def host(v):
     return (urlparse(v if "://" in v else "http://"+v).hostname or "").removeprefix("www.")
 def public(h):
@@ -41,17 +32,9 @@ def public(h):
 def listed(f):
     return {l.split(",")[0].strip().lower():l.strip() for l in cfg(f,"").splitlines() if l.strip()}
 
-def status(dom,complaint):
-    bl,wl=listed("blacklist.csv"),listed("whitelist.csv")
-    if dom in wl:return "Whitelisted",""
-    past={host(v) for v,c in db.execute("select value,complaint from ind where type in('url','domain')") if c!=complaint}
-    like=[k for k in past|set(bl) if k!=dom and difflib.SequenceMatcher(None,k,dom).ratio()>0.85]
-    s="Blacklisted: "+bl[dom] if dom in bl else "Previously Reported" if dom in past else "New"
-    return s,", ".join(like)
-
 def analyse(url,dom):
     i={"time":dt.datetime.now().isoformat(timespec="seconds")}
-    if not public(dom):return i|{"error":"DNS failure or non-public address"}
+    if not public(dom):return i|{"error":"DNS failure or non-public address","failure_reason":"DNS resolution failure"}
     i["ip"]=socket.gethostbyname(dom)
     try:
         r=requests.get("https://rdap.org/domain/"+dom,timeout=10).json()
@@ -67,7 +50,11 @@ def analyse(url,dom):
         with sync_playwright() as p:
             b=p.chromium.launch();pg=b.new_page(accept_downloads=False)
             pg.route("**/*",lambda rt:rt.continue_() if public(host(rt.request.url)) else rt.abort())
+            seen=[];pg.on("request",lambda q:seen.append(host(q.url)))
             res=pg.goto(url if "://" in url else "http://"+url,timeout=25000)
+            chain=[];q=res.request if res else None
+            while q:chain.insert(0,q.url);q=q.redirected_from
+            i|={"redirect_chain":chain,"contacted_hosts":sorted(set(seen))[:40],"links":pg.eval_on_selector_all("a[href]","a=>a.map(x=>x.href).slice(0,100)")}
             shot=pg.screenshot(full_page=True);h=hashlib.sha256(shot).hexdigest()
             (D/(h+".png")).write_bytes(shot)
             i|={"final_url":pg.url,"http":res.status if res else None,"title":pg.title(),"shot":h,
@@ -75,12 +62,9 @@ def analyse(url,dom):
                 "text":pg.inner_text("body")[:3000]}
             b.close()
     except Exception as x:i["error"]=str(x).split("\n")[0][:200]
+    i["failure_reason"]=failure(i)
+    i["pages"]=[n for n,p in (("login","log ?in|sign ?in"),("payment","pay now|checkout|upi"),("contact","contact us|helpline|customer care"),("registration","register|sign ?up")) if re.search(p,i.get("text",""),re.I)]
     return i
-
-def score(text,flags):
-    R=RULES();hit=[k for k,(p,w) in R.items() if k in flags or re.search(p,text,re.I)]
-    n=min(100,sum(R[k][1] for k in hit))
-    return {"score":n,"level":"Critical" if n>=75 else "High" if n>=50 else "Medium" if n>=25 else "Low","flags":hit}
 
 @app.post("/upload")
 def upload(file:UploadFile,live:str=Form("")):
@@ -88,23 +72,22 @@ def upload(file:UploadFile,live:str=Form("")):
     df=(pd.read_excel if file.filename.lower().endswith("xlsx") else pd.read_csv)(raw,dtype=str).fillna("")
     for n,row in df.iterrows():
         cid=next((row[c] for c in df.columns if "complaint" in c.lower() and "id" in c.lower()),f"{file.filename}:{n+2}")
-        text=" ".join(row.values)
+        cols=fields(row);text=" ".join(cols.values())
         try: ai=classify(text)
         except Exception as x: ai={"reason":"AI unavailable: "+type(x).__name__}
         cat=ai.get("type") if ai.get("type") in TYPES else "Undetermined"
-        for t,v in extract(text):
+        found,ai_status=find(cols)
+        for (t,v),meta in found.items():
             info={}
             if t in("url","domain"):
-                d=host(v);st,like=status(d,cid)
-                info={"domain":d,"status":st,"lookalike":like}
-                if live and st!="Whitelisted":info|=analyse(v,d)
-                flags=(["blacklisted"] if st.startswith("Black") else [])+(["look-alike"] if like else [])
-                reg=info.get("dates",{}).get("registration")
-                if reg and (dt.date.today()-dt.date.fromisoformat(reg[:10])).days<90:flags.append("new domain (<90 days)")
-                info|=score(text+" "+info.get("text",""),flags)
+                d=host(v)
+                past={host(x) for x,c in db.execute("select value,complaint from ind where type in('url','domain')") if c!=cid}
+                info={"domain":d}|status(d,past)
+                if live and info["status"]!="Whitelisted or Benign":info|=analyse(v,d)
+                info|=assess(text,info)
             else:
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
-            db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|{"ai_reason":ai.get("reason","")}),cat))
+            db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|meta|{"ai_extraction":ai_status,"ai_reason":ai.get("reason","")}),cat))
     db.commit();return RedirectResponse("/",303)
 
 @app.get("/",response_class=HTMLResponse)
@@ -134,12 +117,15 @@ def notice(i:int):
     r=db.execute("select * from ind where id=? and review='Confirmed'",(i,)).fetchone()
     if not r:return Response("Officer confirmation required",403)
     f=json.loads(r[4]);d=Document();d.add_heading("DRAFT - Notice under Section 79(3)(b), IT Act, 2000",1)
-    for line in [f"Date: {dt.date.today()}","To: [Intermediary / Nodal Officer]",f"Complaint: {r[1]}",f"URL/Identifier: {r[3]}",
-        f"Category: {r[6]}",f"Indicators: {', '.join(f.get('flags',[]))}",f"Officer remarks: {r[7]}",f"Screenshot SHA-256: {f.get('shot','not captured')}",
-        "You are requested to remove or disable access to the above, as per applicable law.","[Legal review required] [Name, designation, signature]"]:d.add_paragraph(line)
+    for line in notice_lines(r,f):d.add_paragraph(line)
     p=D/f"notice_{i}.docx";d.save(p);return FileResponse(p,filename=p.name)
 @app.get("/export")
 def export():
-    s=io.StringIO();w=csv.writer(s);w.writerow("id complaint type value info review category remarks".split())
-    for r in db.execute("select * from ind"):w.writerow(["'"+x if str(x).startswith(("=","+","-","@")) else x for x in r])
+    s=io.StringIO();w=csv.writer(s)
+    cols="domain final_url status blacklist dates ip network failure_reason pages payments flags flag_count criteria_applicable red_flag_percent score level payment_risk shot time".split()
+    w.writerow(["complaint","type","value","website_type","verification","remarks",*cols])
+    for r in db.execute("select * from ind"):
+        f=json.loads(r[4])
+        row=[r[1],r[2],r[3],r[6],r[5],r[7],*[json.dumps(x) if isinstance(x:=f.get(k,""),(dict,list)) else x for k in cols]]
+        w.writerow(["'"+x if str(x).startswith(("=","+","-","@")) else x for x in row])
     return Response(s.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=patrol.csv"})

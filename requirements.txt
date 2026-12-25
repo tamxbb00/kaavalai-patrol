@@ -6,3 +6,5 @@ python-docx
 requests
 python-multipart
 playwright
+dnspython
+reportlab
