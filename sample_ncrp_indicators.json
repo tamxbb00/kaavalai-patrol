@@ -1,0 +1,124 @@
+{
+  "columns_analysed": [
+    "Crime Additional Information",
+    "Suspect Mobile No",
+    "Suspect Social Media ID",
+    "Suspect Bank Details"
+  ],
+  "complaints": [
+    {
+      "complaint_id": "DEMO001",
+      "indicators": [
+        {
+          "type": "domain",
+          "value": "demo-loan.xyz",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "url",
+          "value": "https://demo-loan.xyz/pay",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "upi_id",
+          "value": "demofraud@okaxis",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "whatsapp_number",
+          "value": "+919000000001",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "transaction_id",
+          "value": "412345678901",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "phone",
+          "value": "+919000000001",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "telegram_username",
+          "value": "@demo_loan_help",
+          "source": "pattern",
+          "field": "Suspect Social Media ID"
+        },
+        {
+          "type": "bank_account",
+          "value": "123456789012",
+          "source": "pattern",
+          "field": "Suspect Bank Details"
+        },
+        {
+          "type": "ifsc",
+          "value": "DEMO0001234",
+          "source": "pattern",
+          "field": "Suspect Bank Details"
+        }
+      ],
+      "ai_error": "",
+      "verified_by_officer": false
+    },
+    {
+      "complaint_id": "DEMO002",
+      "indicators": [
+        {
+          "type": "whatsapp_group",
+          "value": "https://chat.whatsapp.com/DemoInvite123",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "domain",
+          "value": "demo-jobs.top",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "url",
+          "value": "https://demo-jobs.top",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "upi_id",
+          "value": "demofraud@okaxis",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "instagram_handle",
+          "value": "@demo.jobs",
+          "source": "pattern",
+          "field": "Crime Additional Information"
+        },
+        {
+          "type": "facebook_profile",
+          "value": "https://facebook.com/demo.jobs.page",
+          "source": "pattern",
+          "field": "Suspect Social Media ID"
+        }
+      ],
+      "ai_error": "",
+      "verified_by_officer": false
+    }
+  ],
+  "shared_indicators": [
+    {
+      "type": "upi_id",
+      "value": "demofraud@okaxis",
+      "complaints": [
+        "DEMO001",
+        "DEMO002"
+      ]
+    }
+  ]
+}
