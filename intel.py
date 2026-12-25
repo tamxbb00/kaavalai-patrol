@@ -7,24 +7,84 @@ def table(f):
     if not p.exists():return {}
     return {r[0].strip().lower():[x.strip() for x in r[1:]] for r in csv.reader(p.open(encoding="utf-8-sig")) if r and r[0].strip()}
 
+SECOND={"co","gov","org","net","ac","edu","res","nic","gen","firm","ind","bank","com"}
+LISTS=("blacklist","whitelist","monitoring","actioned")
+
+def parts(d):
+    """(subdomain labels, name, suffix): login.sbi.co.in -> (['login'], 'sbi', 'co.in')"""
+    x=d.lower().strip(".").split(".")
+    n=3 if len(x)>2 and len(x[-1])==2 and x[-2] in SECOND else 2
+    if len(x)<2:return [],d,""
+    return x[:-n],x[-n],".".join(x[-n+1:])
+
+def skeleton(n):
+    """Make characters that look alike identical: sb1 = sbi, paytrn = paytm, hyphens ignored."""
+    for a,b in(("-",""),("rn","m"),("vv","w"),("0","o"),("1","l"),("i","l"),("3","e"),("5","s")):n=n.replace(a,b)
+    return n
+
+def one_edit(a,b):
+    """One letter added, removed, changed, or two neighbours swapped."""
+    if a==b or abs(len(a)-len(b))>1:return False
+    i=next((i for i,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
+    if len(a)!=len(b):
+        s,l=sorted((a,b),key=len);return s[i:]==l[i+1:]
+    return a[i+1:]==b[i+1:] or (a[i:i+2]==b[i:i+2][::-1] and a[i+2:]==b[i+2:])
+
 def variants(d,known):
-    out=[];name,_,tld=d.partition(".")
-    for k in known:
-        n,_,t=k.partition(".")
-        if k==d:continue
-        if n==name and t!=tld:out.append(f"{k} (TLD variation)")
-        elif difflib.SequenceMatcher(None,n,name).ratio()>=0.8:out.append(f"{k} (typo/look-alike)")
-        elif len(n)>4 and n.replace("-","") in name.replace("-",""):out.append(f"{k} (name reused)")
+    out=[];sub,name,tld=parts(d)
+    words=set(name.split("-"))|{w for s in sub for w in s.split("-")}
+    for k in sorted(known):
+        _,n,t=parts(k)
+        if not t or (n,t)==(name,tld):continue   # same registered domain
+        if n==name:kind="TLD variation"
+        elif skeleton(n)==skeleton(name):kind="look-alike characters"
+        elif min(len(n),len(name))>=4 and (one_edit(n,name) or difflib.SequenceMatcher(None,n,name).ratio()>=0.85):kind="typo variation"
+        elif (len(n)>=3 and n in words) or (len(n)>=5 and n.replace("-","") in name.replace("-","")):kind="name reused"
+        else:continue
+        out.append(f"{k} ({kind})")
     return out
 
-def status(d,past):
-    bl,wl,mon,act=(table(f) for f in("blacklist.csv","whitelist.csv","monitoring.csv","actioned.csv"))
-    b=(bl.get(d,[])+[""]*5)[:5]
-    level=(b[0] or "Confirmed Blacklisted") if d in bl else "Not Found" if bl else "Unknown"
-    s=("Whitelisted or Benign" if d in wl else "Previously Actioned" if d in act else "Blacklisted" if level=="Confirmed Blacklisted"
-       else "Under Monitoring" if d in mon else "Previously Reported" if d in past or level=="Reported" else "New")
+def listed(t,d):
+    """The domain or a parent domain that is on the list, else ''."""
+    x=d.split(".")
+    return next((c for c in (".".join(x[i:]) for i in range(len(x)-1)) if c in t and parts(c)[2]),"")
+
+def load_lists():
+    return {n:table(n+".csv") for n in LISTS}
+
+def status(d,past,known=None,lists=None):
+    """past: domains in earlier complaints. known: every domain to compare spelling with."""
+    lists=lists or load_lists()
+    bl,wl,mon,act=(lists[n] for n in LISTS)
+    hit=listed(bl,d)
+    b=(bl.get(hit,[])+[""]*5)[:5]
+    level=(b[0] or "Confirmed Blacklisted") if hit else "Not Found" if bl else "Unknown"
+    seen={parts(x)[1:] for x in past}
+    # whitelist is exact only: a genuine host can also carry other people's pages
+    s=("Whitelisted or Benign" if d in wl else "Previously Actioned" if listed(act,d) else "Blacklisted" if level=="Confirmed Blacklisted"
+       else "Under Monitoring" if listed(mon,d) else "Previously Reported" if d in past or level=="Reported" else "New")
+    others=set(past if known is None else known)|set(bl)|set(wl)|set(mon)|set(act)
     return {"status":s,"blacklist":{"level":level,"source":b[1],"date":b[2],"reason":b[3],"confidence":b[4]},
-            "variants":variants(d,set(past)|set(bl))}
+            "variants":[] if d in wl else variants(d,others-{d}),"seen_before":parts(d)[1:] in seen}
+
+def set_list(d,choice,reason=""):
+    """Officer's decision. choice: one of LISTS, or 'clear' to undo officer entries."""
+    today=dt.date.today().isoformat()
+    def save(name,rows):
+        with open(name+".csv","w",encoding="utf-8",newline="") as f:
+            csv.writer(f).writerows([k,*v] for k,v in rows.items())
+    for name in LISTS:
+        rows=table(name+".csv");before=dict(rows)
+        if choice=="clear":
+            # imported blacklist entries stay; only the officer's own are removed
+            if name!="blacklist" or (rows.get(d,[])+["",""])[1]=="Internal (officer)":rows.pop(d,None)
+        elif name==choice:
+            if name=="blacklist":
+                if d not in rows or rows[d][:1] not in([],[""],["Confirmed Blacklisted"]):
+                    rows[d]=["Confirmed Blacklisted","Internal (officer)",today,reason,"Officer verified"]
+            else:rows[d]=[today,reason]
+        elif name=="whitelist":rows.pop(d,None)
+        if rows!=before:save(name,rows)
 
 FAIL=[("DNS resolution failure","ERR_NAME|DNS failure"),("Timeout","Timeout|TIMED_OUT"),("SSL certificate error","ERR_CERT|ERR_SSL"),
  ("CAPTCHA/bot protection","captcha|verify you are human|just a moment"),("Account suspended","account (has been )?suspended"),

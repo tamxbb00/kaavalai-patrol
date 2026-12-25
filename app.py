@@ -11,7 +11,7 @@ db=sqlite3.connect(D/"patrol.db",check_same_thread=False)
 db.execute("create table if not exists ind(id integer primary key,complaint,type,value,info text default '{}',review default 'Pending',category default '',remarks default '',unique(complaint,type,value))")
 from classify import classify,TYPES
 from extract import fields,find
-from intel import status,failure,assess,notice_lines,can_notice,record
+from intel import status,failure,assess,notice_lines,can_notice,record,set_list,load_lists,LISTS
 import ingest
 app=FastAPI();e=lambda x:html.escape(str(x))
 
@@ -94,7 +94,32 @@ def upload(file:UploadFile,live:str=Form("")):
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
             info|={"complaint_text":text,"ai_type":cat}
             db.execute("insert or ignore into ind(complaint,type,value,info,category) values(?,?,?,?,?)",(cid,t,v,json.dumps(info|meta|{"ai_extraction":ai_status,"ai_reason":ai.get("reason","")}),cat))
-    db.commit();return RedirectResponse("/",303)
+    refresh();return RedirectResponse("/",303)
+
+def refresh():
+    """Recheck every website against the lists and all other complaints."""
+    sites=[(i,c,json.loads(info)) for i,c,info in db.execute("select id,complaint,info from ind where type in('url','domain') order by id")]
+    lists=load_lists();known={f["domain"] for _,_,f in sites}
+    for i,c,f in sites:
+        past={g["domain"] for j,o,g in sites if j<i and o!=c}
+        f|=status(f["domain"],past,known,lists)
+        f|=assess(f.get("complaint_text",""),f)
+        db.execute("update ind set info=? where id=?",(json.dumps(f),i))
+    db.commit()
+
+CHOICES=dict(zip(LISTS+("clear",),("Blacklist","Genuine (whitelist)","Monitor","Action taken","Remove my marking")))
+def list_form(domain=""):
+    field=f"<input type=hidden name=domain value='{e(domain)}'>" if domain else "<input name=domain placeholder='example.co.in' required>"
+    return (f"<form method=post action=/list>{field}<select name=choice required><option value=''>Mark website as</option>"
+            +"".join(f"<option value={k}>{v}</option>" for k,v in CHOICES.items())
+            +"</select><input name=reason placeholder=Reason><button>Set</button></form>")
+
+@app.post("/list")
+def mark(domain:str=Form(...),choice:str=Form(...),reason:str=Form("")):
+    d=host(domain.strip().lower())
+    if choice not in CHOICES or not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z0-9-]{2,}",d):return Response("Bad request",400)
+    set_list(d,choice,reason.strip());refresh()
+    return RedirectResponse("/",303)
 
 @app.get("/",response_class=HTMLResponse)
 def home():
@@ -109,10 +134,15 @@ def home():
 <select name=category><option value="">Category</option>{opt(TYPES,cat)}</select>
 <input name=evidence placeholder="Supporting evidence" value="{e(f.get('evidence',''))}"><input name=remarks placeholder=Remarks value="{e(rm)}"><button>Save</button></form>"""
         if can_notice((i,c,t,v,info,rv,cat,rm)):act+=f"<a href=/notice/{i}>DOCX notice</a> <a href=/pdf/{i}>PDF notice</a>"
-        rows+=f"<tr><td>{e(c)}<td>{e(t)}<td>{e(v)}{shot}<td>{f.get('score','')} {f.get('level','')}<details><summary>details</summary><pre>{det}</pre></details><td>{act}"
+        intel=""
+        if f.get("domain"):
+            intel=(f"<br><b>{e(f.get('status',''))}</b>"+"".join(f"<div><small>Similar to {e(x)}</small></div>" for x in f.get("variants",[]))
+                   +list_form(f["domain"]))
+        rows+=f"<tr><td>{e(c)}<td>{e(t)}<td>{e(v)}{shot}{intel}<td>{f.get('score','')} {f.get('level','')}<details><summary>details</summary><pre>{det}</pre></details><td>{act}"
     return f"""<meta charset=utf-8><style>body{{font-family:sans-serif;margin:20px}}td{{border:1px solid #ccc;padding:6px;vertical-align:top;word-break:break-all}}</style>
 <h2>KaavalAI Cyber Patrol</h2><form method=post action=/upload enctype=multipart/form-data><input type=file name=file required>
-<label><input type=checkbox name=live> Visit websites (internet)</label> <button>Analyse</button></form><p><a href=/export>Export CSV</a><table>
+<label><input type=checkbox name=live> Visit websites (internet)</label> <button>Analyse</button></form><p><a href=/export>Export CSV</a>
+<h3>Add a genuine or known website</h3>{list_form()}<table>
 <tr><td>Complaint<td>Type<td>Value<td>Risk<td>Officer review{rows}</table>"""
 
 @app.post("/review/{i}")
