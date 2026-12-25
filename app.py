@@ -105,6 +105,12 @@ def refresh():
         f|=status(f["domain"],past,known,lists)
         f|=assess(f.get("complaint_text",""),f)
         db.execute("update ind set info=? where id=?",(json.dumps(f),i))
+    rows=[(i,c,v,json.loads(x)) for i,c,v,x in db.execute("select id,complaint,value,info from ind")]
+    bad={g["domain"] for *_,g in rows if g.get("status") in("Blacklisted","Previously Actioned","Previously Reported")}
+    for i,c,v,f in rows:
+        f["repeated_in"]=sorted({o for _,o,w,_ in rows if w==v and o!=c})
+        if f.get("ip"):f["shares_ip_with"]=sorted({g["domain"] for *_,g in rows if g.get("ip")==f["ip"] and g.get("domain") in bad-{f.get("domain")}})
+        db.execute("update ind set info=? where id=?",(json.dumps(f),i))
     db.commit()
 
 CHOICES=dict(zip(LISTS+("clear",),("Blacklist","Genuine (whitelist)","Monitor","Action taken","Remove my marking")))
