@@ -86,6 +86,7 @@ def analyse(url,dom,website=True):
                 "text":pg.inner_text("body")[:20000],
                 "card_field":pg.locator("input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]").count()>0,
                 "new_password":pg.locator("input[type=password]").count()>1}
+            i["form_fields"]=pg.eval_on_selector_all("input:not([type=hidden]),select,textarea","a=>a.map(x=>x.type+':'+(x.name||x.placeholder||'')).slice(0,40)")
             b.close()
     except Exception as x:i["error"]=str(x).split("\n")[0][:200]
     i["failure_reason"]=failure(i)
@@ -98,6 +99,10 @@ def analyse(url,dom,website=True):
     i["pages"]=[n for n,p in (("login",r"\b(log ?in|sign ?in)\b"),("payment",r"\b(pay now|proceed to pay|checkout|upi|scan[^.\n]{0,20}\bqr)\b"),("contact",r"\b(contact us|helpline|customer care)\b"),("registration",r"\b(register|sign ?up|create (an )?account)\b"))
         if re.search(p,i.get("text",""),re.I) or (n=="login" and i.get("password_field")) or (n=="payment" and i.get("card_field"))
         or (n=="registration" and i.get("new_password")) or (n=="contact" and i["contacts"])]
+    t=i.get("text","")
+    i["https"]=i.get("final_url","").startswith("https://")
+    i["contacts"]=sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)",t)))
+    i["claims"]=sorted({m.group().lower() for m in re.finditer(r"guaranteed \w+|double your \w+|rbi approved|government approved|100% \w+|limited time",t,re.I)})
     return i
 
 @app.post("/upload")
@@ -128,6 +133,7 @@ def upload(file:UploadFile,live:str=Form("")):
                 info|=assess(text,info)
             else:
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
+                if live and "/" in v and "." in v.split("/")[0]:info|=analyse(v,host(v))   # public social/messaging links
                 page=target(t,v)
                 if t=="instagram_handle" and ("instagram_profile","https://instagram.com/"+v.lstrip("@")) in found:page=""
                 if live and page:shotinfo=visit(page,host(page),False);info|=shotinfo
