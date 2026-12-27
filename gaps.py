@@ -21,6 +21,7 @@ def walk(items):
 
 def enrich(i,dom):
     """Domain status, contact emails, DNS, ASN, CDN and our own IP history."""
+    Path("data").mkdir(exist_ok=True)
     try:
         r=requests.get("https://rdap.org/domain/"+dom,timeout=10).json()
         i["domain_status"]=r.get("status",[])
@@ -144,7 +145,12 @@ def report(f,lists):
             x=json.loads(line)
             if x[0]==d and x[2]:old.setdefault(x[2],x[1])
     seen="page" in f or "text" in f
-    rows=[("Domain status",f.get("domain_status")),("Abuse email",f.get("abuse_email")),("Contact email",f.get("contact_email")),
+    every=f.get("flag_details",[])
+    top=[("Suggested website type",f.get("site_type")),("Type confidence",f"{f.get('type_confidence',0)}% (estimate)"),("Why this type",f.get("type_reasons")),
+     ("Number of red flags",f.get("flag_count",0)),("Applicable criteria",f.get("criteria_applicable",0)),("Weighted risk score",f"{f.get('score',0)}/100"),
+     ("Red-flag percentage",f"{f.get('red_flag_percent',0)}%"),("Risk level",f.get("level")),
+     ("All flag reasons",[f"{h['flag']} (+{h['weight']}): {h['reason']} [{h['officer']}]" for h in every])]
+    rows=top+[("Summary",f.get("summary")),("தமிழ்",f.get("summary_ta")),("Copied page seen on",f.get("clone_of")),("Domain status",f.get("domain_status")),("Abuse email",f.get("abuse_email")),("Contact email",f.get("contact_email")),
      ("Nameservers",n.get("NS")),("MX",["None (accepts no email)" if x.strip()=="0" else x for x in n.get("MX",[])]),("ASN",n.get("asn")),("CDN",n.get("cdn")),("Certificate",certificate(f.get("ssl"))),
      ("IP history",[f"{k} from {v}" for k,v in old.items()]),("Previous action",lists["actioned"].get(d)),("Related blacklisted",near),
      ("Payment modes",p["modes"] if seen else "Website not visited"),("Payment gateway",p["gateway"] or "Not identified"),

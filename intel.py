@@ -1,4 +1,4 @@
-import gaps
+import gaps,redflags,websitetype
 """Intelligence status, variants, failure reasons, red flags, risk and notice text."""
 import json,re,csv,difflib,datetime as dt
 from pathlib import Path
@@ -131,16 +131,16 @@ def assess(text,i):
     final=re.sub(r"^https?://(www\.)?","",i.get("final_url","")).split("/")[0]
     sig={"@multi_upi":len(upi)>1,"@variants":bool(i.get("variants")),
      "@infra":bool(i.get("shares_ip_with")),"@repeat_pay":bool(i.get("repeated_payment")),
-     "@blacklist":i.get("blacklist",{}).get("level") in("Confirmed Blacklisted","Reported","Suspected"),
-     "@past":i.get("status") in("Previously Reported","Previously Actioned")}
+     "@blacklist":i.get("blacklist",{}).get("level") in("Confirmed Blacklisted","Reported","Suspected")}
     if visited:sig|={"@redirect":bool(final) and final!=i.get("domain"),"@password":bool(i.get("password_field"))}
     if reg:sig["@new"]=(dt.date.today()-dt.date.fromisoformat(reg[:10])).days<90
     if visited:sig|=gaps.payment(text,i)["signals"]
+    sig|=redflags.signals(i,body)
     hit=[];total=possible=applicable=0
-    for name,(group,p,w) in (gaps.NEW_RULES|rules()).items():
+    for name,(group,p,w) in (gaps.NEW_RULES|redflags.RULES|rules()).items():
         if p.startswith("@"):
             if p not in sig:continue
-            why=gaps.WHY.get(p,f"{group} check '{p[1:]}' matched") if sig[p] else ""
+            why=(gaps.WHY|redflags.WHY).get(p,f"{group} check '{p[1:]}' matched") if sig[p] else ""
         else:
             m=re.search(p,body,re.I);why=f"text contains '{m.group()}'" if m else ""
         applicable+=1;possible+=w
@@ -148,7 +148,9 @@ def assess(text,i):
     score=min(100,total)
     live=[h for h in hit if h["officer"]!="Rejected"]
     pay=[h for h in live if h["group"]=="payment"]
-    return {"score":score,"level":"Critical" if score>=75 else "High" if score>=50 else "Medium" if score>=25 else "Low",
+    level=websitetype.level(score)
+    kind=websitetype.classify_site(i|{"score":score},text)
+    return redflags.summary(level,score,live)|kind|{"clone_of":i.get("clone_of",[]),"score":score,"level":"Critical" if score>=75 else "High" if score>=50 else "Medium" if score>=25 else "Low",
      "flags":[h["flag"] for h in live],"flag_details":hit,"flag_count":len(live),"criteria_applicable":applicable,
      "red_flag_percent":round(100*total/possible) if possible else 0,"payment_flags":len(pay),
      "payment_risk":min(100,sum(h["weight"] for h in pay))}
@@ -218,5 +220,5 @@ def record(r,f):
      "Suspicious Payment Indicator":yes(pay),
      "Payment Red Flags":f"{len(pay)}: {', '.join(pay)}","Website Red Flags":f"{len(web)}: {', '.join(web)}",
      "Red-Flag Percentage":f.get("red_flag_percent",""),"Risk Level":f.get("level",""),
-     "AI Confidence":"Not measured","Evidence Available":yes(f.get("shot") or f.get("evidence")),
+     "AI Confidence":f"{f['type_confidence']}% (rule-based estimate)" if "type_confidence" in f else "Not measured","Evidence Available":yes(f.get("shot") or f.get("evidence")),
      "Human Verification":r[5],"Reviewer Remarks":r[7],"Action Recommended":action,"Date/Time":f.get("time","")}
