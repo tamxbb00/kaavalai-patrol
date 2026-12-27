@@ -12,7 +12,7 @@ db.execute("create table if not exists ind(id integer primary key,complaint,type
 from classify import classify,TYPES
 from extract import fields,find
 from intel import status,failure,assess,notice_lines,can_notice,record,set_list,load_lists,LISTS
-import ingest
+import ingest,evidence
 app=FastAPI();e=lambda x:html.escape(str(x))
 
 def cfg(name,default):
@@ -36,7 +36,7 @@ def listed(f):
 def target(t,v):
     """The public page to open for an indicator, else ''."""
     if t=="instagram_handle":return "https://instagram.com/"+v.lstrip("@")
-    if t=="telegram_username":return "https://t.me/"+v.lstrip("@")
+    if t in("telegram_username","telegram_channel"):return "https://t.me/"+v.lstrip("@")
     if t in("instagram_profile","facebook_profile","facebook_page","facebook_group","telegram_group",
             "whatsapp_group","whatsapp_link","social_url","payment_link") and v.startswith("http"):return v
     return ""
@@ -67,7 +67,8 @@ def analyse(url,dom,website=True):
     if website:
      try:
         with truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT).wrap_socket(socket.create_connection((dom,443),8),server_hostname=dom) as s:
-            c=s.getpeercert();i["ssl"]={"issuer":str(c["issuer"]),"valid_from":c["notBefore"],"expires":c["notAfter"]}
+            c=s.getpeercert();i["ssl"]={"issuer":str(c["issuer"]),"valid_from":c["notBefore"],"expires":c["notAfter"],
+                "sha256":hashlib.sha256(s.getpeercert(binary_form=True)).hexdigest()}
      except Exception as x:i["ssl"]="failed: "+type(x).__name__
     try:
         from playwright.sync_api import sync_playwright
@@ -79,8 +80,9 @@ def analyse(url,dom,website=True):
             chain=[];q=res.request if res else None
             while q:chain.insert(0,q.url);q=q.redirected_from
             i|={"redirect_chain":chain,"contacted_hosts":sorted(set(seen))[:40],"links":pg.eval_on_selector_all("a[href]","a=>a.map(x=>x.href).slice(0,100)")}
-            shot=pg.screenshot(full_page=True);h=hashlib.sha256(shot).hexdigest()
-            (D/(h+".png")).write_bytes(shot)
+            h=evidence.save(D,pg.screenshot(full_page=True),".png")
+            i["html"]=evidence.save(D,pg.content().encode("utf-8"),".html")
+            i["meta"]=pg.eval_on_selector_all("meta[name],meta[property]","a=>a.map(x=>(x.getAttribute('name')||x.getAttribute('property'))+'='+x.content).slice(0,20)")
             i|={"final_url":pg.url,"http":res.status if res else None,"title":pg.title(),"shot":h,
                 "forms":pg.locator("form").count(),"password_field":pg.locator("input[type=password]").count()>0,
                 "text":pg.inner_text("body")[:20000],
@@ -157,6 +159,9 @@ def refresh():
     bad={g["domain"] for *_,g in rows if g.get("status") in("Blacklisted","Previously Actioned","Previously Reported")}
     for i,c,v,f in rows:
         f["repeated_in"]=sorted({o for _,o,w,_ in rows if w==v and o!=c})
+        if f.get("domain"):
+            domains={g["domain"] for *_,g in rows if g.get("domain")}
+            f["related"]=sorted(({host(u) for u in f.get("links",[])+f.get("redirect_chain",[])}&domains)-{f["domain"]})
         if f.get("ip"):f["shares_ip_with"]=sorted({g["domain"] for *_,g in rows if g.get("ip")==f["ip"] and g.get("domain") in bad-{f.get("domain")}})
         db.execute("update ind set info=? where id=?",(json.dumps(f),i))
     pays={}
@@ -221,9 +226,33 @@ async def review(i:int,q:Request):
     db.execute("update ind set review=?,category=?,remarks=?,info=? where id=?",
         (verdict,cat if cat in TYPES else "",form.get("remarks",""),json.dumps(f),i))
     db.commit();refresh();return RedirectResponse("/",303)
+TYPES_OK={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".pdf":"application/pdf",".txt":"text/plain",".html":"text/plain"}
+def stored(h,suffix):
+    """Decrypt, check the hash, and never let captured HTML run in the browser."""
+    path=D/(h+suffix)
+    if not re.fullmatch("[0-9a-f]{64}",h) or suffix not in TYPES_OK or not path.exists():return Response(status_code=404)
+    data=evidence.load(path)
+    if data is None:return Response("Integrity check FAILED: this evidence file was changed",409)
+    headers={"X-Content-Type-Options":"nosniff"}
+    if suffix in(".html",".txt",".pdf"):headers["Content-Disposition"]=f"attachment; filename={h[:12]}{suffix}.txt" if suffix==".html" else f"attachment; filename={h[:12]}{suffix}"
+    return Response(data,media_type=TYPES_OK[suffix],headers=headers)
 @app.get("/shot/{h}")
 def shot(h:str):
-    return FileResponse(D/(h+".png")) if re.fullmatch("[0-9a-f]{64}",h) else Response(status_code=404)
+    return stored(h,".png")
+@app.get("/file/{name}")
+def evidence_file(name:str):
+    h,_,ext=name.partition(".")
+    return stored(h,"."+ext)
+@app.post("/attach/{i}")
+def attach(i:int,file:UploadFile):
+    row=db.execute("select info from ind where id=?",(i,)).fetchone()
+    suffix=Path(file.filename or "").suffix.lower();data=file.file.read(10*1024*1024+1)
+    if not row or suffix not in TYPES_OK or suffix==".html" or not data or len(data)>10*1024*1024:
+        return Response("Attach a PNG, JPG, PDF or TXT file up to 10 MB",400)
+    f=json.loads(row[0]);h=evidence.save(D,data,suffix)
+    f.setdefault("attachments",[]).append({"name":Path(file.filename).name[:80],"sha":h,"suffix":suffix,"time":dt.datetime.now().isoformat(timespec="seconds")})
+    db.execute("update ind set info=? where id=?",(json.dumps(f),i));db.commit()
+    return RedirectResponse("/",303)
 @app.get("/notice/{i}")
 def notice(i:int):
     r=db.execute("select * from ind where id=?",(i,)).fetchone()

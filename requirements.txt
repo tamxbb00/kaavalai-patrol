@@ -10,3 +10,5 @@ dnspython
 reportlab
 truststore
 opencv-python-headless
+cryptography
+pytesseract

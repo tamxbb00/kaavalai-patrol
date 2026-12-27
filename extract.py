@@ -105,6 +105,10 @@ def pattern_indicators(text):
     found += [("upi_id", u.lower()) for u in UPI.findall(text)]
     found += [("instagram_handle", "@" + h.rstrip(".").lower()) for h in INSTA_AT.findall(text)]
     found += [("telegram_username", "@" + h.lower()) for h in TG_AT.findall(text)]
+    channels = {c.lower() for c in re.findall(
+        r"(?:t\.me/s/|telegram\s+channel\b[^.\n]{0,25}?(?:t\.me/|@)|\bchannel\s+(?:https?://)?t\.me/)(\w{4,32})", text, re.I)}
+    found = [("telegram_channel", v) if t == "telegram_username" and v.lstrip("@") in channels else (t, v)
+             for t, v in found]
     for pattern in WA_NUM:
         found += [("whatsapp_number", norm_phone(n)) for n in pattern.findall(text)]
     accounts = ACCOUNT.findall(text)

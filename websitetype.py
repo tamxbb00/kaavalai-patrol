@@ -1,5 +1,5 @@
 """(k) Explainable website-type suggestion from all the evidence, and (j) configurable risk levels."""
-import json,re,sqlite3
+import json,re,sqlite3,datetime as dt
 from pathlib import Path
 
 def level(score):
@@ -46,6 +46,15 @@ def classify_site(i,complaint):
     if re.search(r"otp|cvv|pin|aadhaar|pan",forms):add("Phishing website",4,"form asks for sensitive details")
     if i.get("card_field"):add("Fraudulent payment website",2,"page has card fields")
     if i.get("ai_type") in WORDS:add(i["ai_type"],3,"local AI reading of the complaint")
+    if "payment" in i.get("pages",[]):add("Fraudulent payment website",1,"page has a payment step")
+    if "login" in i.get("pages",[]):add("Phishing website",1,"page has a login step")
+    boost=[]
+    reg_date=i.get("dates",{}).get("registration","")[:10]
+    if reg_date and (dt.date.today()-dt.date.fromisoformat(reg_date)).days<90:boost.append("domain is under 90 days old")
+    if i.get("blacklist",{}).get("level") in("Confirmed Blacklisted","Reported","Suspected"):boost.append("domain is on a blacklist")
+    if score and boost:
+        top=max(score,key=score.get)
+        for reason in boost:add(top,2,reason)
     old=confirmed()
     for d in i.get("clone_of",[]):
         if d in old:add(old[d],5,f"page matches confirmed site {d}")

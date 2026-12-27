@@ -4,7 +4,8 @@ from reportlab.platypus import SimpleDocTemplate,Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from fastapi import Request
 from fastapi.responses import HTMLResponse,Response,RedirectResponse
-import monitor
+import monitor,evidence,intel,websitetype
+from pathlib import Path
 from app import app,db,analyse,refresh,e,D,records,safe
 from intel import assess,notice_lines,can_notice
 
@@ -103,8 +104,37 @@ def tools():
 <p>{len(rows)} indicators, {len(doms)} domains, {sum(f.get('score',0)>=50 for f in doms.values())} high risk
 <h3>Deep check (uses internet)</h3>{btn}<h3>Payment analysis</h3>{table(["Domain","Modes","UPI IDs","Risk %"],pay)}
 <h3>Shared infrastructure and identifiers</h3>{table(["Link","Complaints"],shared)}
+<h3>Infrastructure clusters</h3>{table(["Websites","Linked by"],[(", ".join(d),"; ".join(w)) for d,w in evidence.clusters(doms)])}
 <h3>Change alerts</h3>{table(["Time","Domain","Change"],db.execute("select * from alert order by rowid desc").fetchall())}
 <h3>Notices</h3>{pdfs}<h3>Audit log</h3>{table(["Time","Action"],db.execute("select t,action from audit order by rowid desc limit 30").fetchall())}"""
+
+SETTINGS={"flags.json":"Red-flag rules and weights","risk_levels.json":"Risk level thresholds",
+ "categories.txt":"Extra fraud categories, one per line (restart after saving)","blacklist.csv":"Blacklist: domain,level,source,date,reason,confidence"}
+def valid(name,text):
+    if name=="flags.json":
+        for group,pattern,weight in json.loads(text).values():
+            if not pattern.startswith("@"):re.compile(pattern)
+            int(weight)
+    if name=="risk_levels.json":
+        t=json.loads(text);[int(t[k]) for k in("Critical","High","Medium")]
+
+@app.get("/settings",response_class=HTMLResponse)
+def settings(q:Request):
+    if q.headers.get("x-role")!="admin":return HTMLResponse("<p>Admin only. Log out and sign in as <b>admin</b>.</p>",403)
+    intel.rules();websitetype.level(0)
+    return "<meta charset=utf-8><h2>Settings (admin)</h2>"+"".join(
+        f"<h3>{title}</h3><form method=post action=/settings><input type=hidden name=name value={n}><textarea name=text rows=10 style=width:100%>"
+        f"{e(Path(n).read_text(encoding='utf-8-sig') if Path(n).exists() else '')}</textarea><button>Save {n}</button></form>" for n,title in SETTINGS.items())
+
+@app.post("/settings")
+async def save_settings(q:Request):
+    if q.headers.get("x-role")!="admin":return Response("Admin only",403)
+    f=await q.form();name=f.get("name","");text=f.get("text","").replace("\r\n","\n")
+    if name not in SETTINGS:return Response("Bad request",400)
+    try:valid(name,text)
+    except Exception as x:return Response(f"Not saved, the file has a mistake: {x}",400)
+    Path(name).write_text(text,encoding="utf-8");log(f"settings changed {name}");refresh()
+    return RedirectResponse("/settings",303)
 
 @app.post("/deep")
 async def run_deep(q:Request):

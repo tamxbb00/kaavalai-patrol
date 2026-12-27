@@ -4,13 +4,16 @@ from intel import load_lists
 from app import db,D,TYPES,can_notice
 
 LIBS={"react.js":"react/18.3.1/umd/react.production.min.js","dom.js":"react-dom/18.3.1/umd/react-dom.production.min.js"}
+FONTS={f"font{w}.woff2":f"https://cdn.jsdelivr.net/npm/@fontsource/manrope@6.0.0/files/manrope-latin-{w}-normal.woff2" for w in(400,600,800)}
 def lib(n):
+    """Downloaded once, then served from this computer."""
     p=D/n
-    if not p.exists():p.write_bytes(urllib.request.urlopen("https://cdnjs.cloudflare.com/ajax/libs/"+LIBS[n],timeout=30).read())
+    if not p.exists():p.write_bytes(urllib.request.urlopen(FONTS.get(n) or "https://cdnjs.cloudflare.com/ajax/libs/"+LIBS[n],timeout=30).read())
     return p.read_bytes()
 
 STYLE="""<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>KaavalAI</title>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel=stylesheet><style>
+<style>
+@font-face{font-family:Manrope;font-weight:400;src:url(/font400.woff2)}@font-face{font-family:Manrope;font-weight:600;src:url(/font600.woff2)}@font-face{font-family:Manrope;font-weight:800;src:url(/font800.woff2)}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;min-height:100vh;font-family:Manrope,Segoe UI,sans-serif;color:#fff;background:radial-gradient(900px 600px at 90% 0,#1b1a4a88,transparent),radial-gradient(800px 700px at 0 70%,#ff5a0a2b,transparent),#07070c fixed}
 a{color:#ff8a3d;text-decoration:none}nav{position:fixed;z-index:9;top:12px;left:4%;right:4%;display:flex;gap:18px;align-items:center;padding:10px 18px;border-radius:40px;background:#0a0a1288;border:1px solid #ffffff1f;backdrop-filter:blur(16px);flex-wrap:wrap}nav b{flex:1;font-size:22px}nav b i{color:#ff6a1a;font-style:normal}nav a{color:#fff}
 .hero{height:100vh}.stick{position:relative;height:100vh;overflow:hidden}.stick video{width:100%;height:100%;object-fit:cover}.shade{position:absolute;inset:0;background:linear-gradient(90deg,#05050acc,#05050a00 65%),linear-gradient(0deg,#07070c,transparent 35%)}
@@ -76,9 +79,15 @@ function Pane({x,types,reload,close,others,add}){const[msg,say]=useState(''),[ch
   h('div',{className:'head'},x.level&&h('span',{className:'tag '+x.level},x.score),h('b',{title:x.value},x.value),h('button',{onClick:close,'aria-label':'Close'},'✕')),
   h('div',{className:'body'},h('div',{className:'kv'},rows.map(([k,v])=>h(React.Fragment,{key:k},h('b',null,k),h('span',null,v)))),
    x.shot&&h('a',{className:'btn',href:'/shot/'+x.shot,target:'_blank'},'View screenshot'),
+   x.html&&h('a',{className:'btn',href:'/file/'+x.html+'.html'},'Page source'),
+   x.qr.map((q,n)=>h('a',{key:q,className:'btn',href:'/shot/'+q,target:'_blank'},'QR image '+(n+1))),
+   x.files.map(a=>h('a',{key:a.sha,className:'btn',href:'/file/'+a.sha+a.suffix,target:'_blank'},a.name)),
+   h('form',{onSubmit:async e=>{e.preventDefault();const form=e.target,r=await fetch('/attach/'+x.id,{method:'POST',body:new FormData(form)});say(r.ok?'Evidence attached ✓':await r.text());form.reset();reload()}},
+    h('h4',null,'Attach evidence'),h('input',{type:'file',name:'file',required:true,accept:'.png,.jpg,.jpeg,.pdf,.txt'}),h('button',null,'Attach')),
    h('h4',null,'Officer review'),h('form',{onSubmit:save},x.flags.map((f,n)=>h('label',{key:n},f.flag+' — '+f.reason,pick('flag'+n,f.officer,['Pending','Confirmed','Rejected']))),
     pick('review',x.review,['Pending','Confirmed','Rejected','Needs examination','Benign']),
     h('select',{name:'category',defaultValue:x.category},h('option',{value:''},'Choose category'),types.map(o=>h('option',{key:o},o))),
+    x.suggested&&h('button',{type:'button',onClick:e=>e.target.form.category.value=x.suggested},'Accept suggestion: '+x.suggested),
     h('input',{name:'evidence',placeholder:'Supporting evidence',defaultValue:x.evidence}),h('input',{name:'remarks',placeholder:'Remarks',defaultValue:x.remarks}),h('button',null,'Save review'),' ',msg),
    x.domain&&h('form',{onSubmit:async e=>{e.preventDefault();await fetch('/list',{method:'POST',body:new FormData(e.target)});reload()}},h('h4',null,'Website marking'),h('input',{type:'hidden',name:'domain',value:x.domain}),
     h('select',{name:'choice',required:true},[['','Mark website as'],['blacklist','Blacklist'],['whitelist','Genuine'],['monitoring','Monitor'],['actioned','Action taken'],['clear','Remove marking']].map(([v,t])=>h('option',{key:v,value:v},t))),h('button',null,'Set')),
@@ -125,7 +134,7 @@ function Dash({items,level,setLevel,show}){
    card('s9','Review Progress',h('div',{className:'top'},h('div',{className:'big'},done+'/'+total),h('div',{className:'dim'},(total-done)+' waiting for an officer'),h('button',{disabled:!next,onClick:()=>show(next.value)},'Review next')),h('div',{className:'bar'},h('i',{style:{width:pct+'%',background:'#2fd39a'}}))),
    card('s7','Security Tools',h('div',{className:'tiles'},tiles.map(([t,n,d,u])=>h('a',{key:t,className:'tile',href:u},t,h('b',null,n),h('span',{className:'dim'},d))))),
    card('s5 hot','Red Flag Analytics',h(Area,{v:top.map(t=>t[1]),stroke:'#fff',label:'Most common red flags'}),top.map(([name,n])=>h('div',{key:name,className:'top'},h('span',{className:'dim'},name),h('b',null,n))))))}
-function App(){const[d,set]=useState({items:[],types:[]}),[file,pick]=useState(null),[live,setLive]=useState(false),[busy,setBusy]=useState(false),[msg,say]=useState(''),[q,find]=useState(''),[over,drag]=useState(false),[level,setLevel]=useState('All');
+function App(){const[d,set]=useState({items:[],types:[]}),[file,pick]=useState(null),[live,setLive]=useState(true),[busy,setBusy]=useState(false),[msg,say]=useState(''),[q,find]=useState(''),[over,drag]=useState(false),[level,setLevel]=useState('All');
  const load=()=>fetch('/api/data').then(r=>r.json()).then(set);useEffect(()=>{load()},[]);
  const go=async()=>{setBusy(true);say('');const f=new FormData();f.append('file',file);if(live)f.append('live','on');
   try{const r=await fetch('/upload',{method:'POST',body:f});say(r.ok?'Done! The dashboard is updated.':await r.text());await load()}catch(e){say('Upload failed. Is the app running?')}setBusy(false)};
@@ -149,7 +158,10 @@ def data():
     for r in db.execute("select * from ind order by id desc").fetchall():
         f=json.loads(r[4])
         out.append(dict(id=r[0],complaint=r[1],type=r[2],value=r[3],review=r[5],category=r[6],remarks=r[7],evidence=f.get("evidence",""),
-            level=f.get("level"),score=f.get("score"),status=f.get("status"),domain=f.get("domain"),failure=f.get("failure_reason"),shot=f.get("shot"),flags=f.get("flag_details",[]),notice=can_notice(r),details=gaps.report(f,lists) if f.get("domain") else []))
+            level=f.get("level"),score=f.get("score"),status=f.get("status"),domain=f.get("domain"),failure=f.get("failure_reason"),shot=f.get("shot"),flags=f.get("flag_details",[]),notice=can_notice(r),
+            suggested=f.get("site_type") if f.get("site_type") in TYPES else "",html=f.get("html"),qr=f.get("qr_images",[]),files=f.get("attachments",[]),
+            details=gaps.report(f,lists) if f.get("domain") else [[k,v] for k,v in(("Also in complaints",", ".join(f.get("repeated_in",[]))),
+                ("Final URL",f.get("final_url")),("Page title",f.get("title")),("Attached evidence",", ".join(a["name"] for a in f.get("attachments",[])))) if v]))
     return {"items":out,"types":TYPES}
 
 def login_page(msg=""):
@@ -163,10 +175,15 @@ table{width:100%;border-collapse:separate;border-spacing:0;background:#ffffff0a;
 td,th{border:0!important;border-bottom:1px solid #ffffff14!important;padding:12px 16px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 tr:first-child td,tr:first-child th{background:#ff6a1a22;color:#ffb347;font-weight:600}tr:hover td{background:#ffffff0a}
 input,select{width:auto;max-width:100%;margin:5px}pre{white-space:pre-wrap}main{display:block;max-width:1320px;margin:auto}</style>""").encode()
-ui.NAV=b"<nav><b>Kaaval<i>AI</i></b><a href=/#work>Dashboard</a><a href=/tools>Tools</a><a href=/export>CSV</a><a href=/xlsx>Excel</a><a href=/logout>Log out</a></nav>"
+ui.NAV=b"<nav><b>Kaaval<i>AI</i></b><a href=/#work>Dashboard</a><a href=/tools>Tools</a><a href=/settings>Settings</a><a href=/export>CSV</a><a href=/xlsx>Excel</a><a href=/logout>Log out</a></nav>"
 
 async def app(scope,receive,send):
     path=scope.get("path")
+    if scope["type"]=="http" and path[1:] in FONTS:   # the login page needs fonts too
+        try:body,code=lib(path[1:]),200
+        except Exception:body,code=b"",404   # offline on first run: the system font is used
+        await send({"type":"http.response.start","status":code,"headers":[(b"content-type",b"font/woff2")]})
+        return await send({"type":"http.response.body","body":body})
     if scope["type"]=="http" and scope["method"]=="GET" and path in("/","/api/data","/hero.mp4","/react.js","/dom.js"):
         cookies=dict(scope["headers"]).get(b"cookie",b"").decode().split("; ")
         if any(c.startswith("kaaval=") and c[7:] in ui.SESSIONS for c in cookies):

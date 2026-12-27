@@ -51,7 +51,13 @@ def listed(t,d):
     return next((c for c in (".".join(x[i:]) for i in range(len(x)-1)) if c in t and parts(c)[2]),"")
 
 def load_lists():
-    return {n:table(n+".csv") for n in LISTS}
+    """feeds/*.csv: blacklist files from authorised sources. Your own blacklist.csv wins."""
+    lists={n:table(n+".csv") for n in LISTS}
+    for p in sorted(Path("feeds").glob("*.csv")):
+        for d,row in table(p).items():
+            row=(row+[""]*5)[:5];row[1]=row[1] or p.stem
+            lists["blacklist"].setdefault(d,row)
+    return lists
 
 def status(d,past,known=None,lists=None):
     """past: domains in earlier complaints. known: every domain to compare spelling with."""
@@ -150,14 +156,14 @@ def assess(text,i):
     pay=[h for h in live if h["group"]=="payment"]
     level=websitetype.level(score)
     kind=websitetype.classify_site(i|{"score":score},text)
-    return redflags.summary(level,score,live)|kind|{"clone_of":i.get("clone_of",[]),"score":score,"level":"Critical" if score>=75 else "High" if score>=50 else "Medium" if score>=25 else "Low",
+    return redflags.summary(level,score,live)|kind|{"clone_of":i.get("clone_of",[]),"score":score,"level":level,
      "flags":[h["flag"] for h in live],"flag_details":hit,"flag_count":len(live),"criteria_applicable":applicable,
      "red_flag_percent":round(100*total/possible) if possible else 0,"payment_flags":len(pay),
      "payment_risk":min(100,sum(h["weight"] for h in pay))}
 
-NO_NOTICE=("","Benign/legitimate website","Undetermined")
+NO_NOTICE=("","Benign/legitimate website","Undetermined","Suspicious website – category undetermined")
 NOTICE_TYPES=("url","domain","instagram_profile","instagram_handle","facebook_profile","facebook_page",
- "facebook_group","telegram_username","telegram_group","whatsapp_number","whatsapp_group","whatsapp_link","social_url","payment_link")
+ "facebook_group","telegram_username","telegram_channel","telegram_group","whatsapp_number","whatsapp_group","whatsapp_link","social_url","payment_link")
 
 # Draft wording only: a legal officer must review it. First key found in the category wins.
 TEMPLATES={
@@ -188,12 +194,22 @@ def notice_lines(r,f):
      f"Justification: on officer review, the reported resource {why}.",
      *([f"Officer-confirmed indicator: {h['flag']} ({h['reason']})" for h in flags] or ["No individual indicator has been confirmed."]),
      f"Supporting evidence: {f.get('evidence') or 'none recorded'}",
+     *([f"Attached evidence: {a['name']} (SHA-256 {a['sha']})" for a in f.get("attachments",[])]),
+     *([f"Intelligence source: {b['source']} ({b.get('level','')}, {b.get('date','')})"] if (b:=f.get("blacklist",{})).get("source") else []),
      f"Officer remarks: {r[7]}",f"Captured: {f.get('time','not captured')}",f"Screenshot SHA-256: {f.get('shot','not captured')}",
      "You are requested to remove or disable access to the above, as per applicable law.","[Legal review required] [Name, designation, signature]"]
 
 MODES={"UPI":r"\bupi\b|@ybl|@ok\w+|@paytm","Card":r"credit card|debit card|\bcvv\b","Bank transfer":r"ifsc|imps|neft|rtgs",
  "Net banking":r"net ?banking","Wallet":r"wallet|phonepe","Crypto":r"bitcoin|usdt|\bbtc\b","Gift card":r"gift ?card"}
 GATEWAY=r"razorpay|payu|cashfree|stripe|paypal|instamojo"
+
+# first key found in the website type wins
+FRAUD={"benign":"None","phishing":"Phishing / credential theft","social-media":"Phishing / credential theft",
+ "government":"Government impersonation","banking":"Banking fraud","impersonation":"Impersonation fraud",
+ "customer-care":"Fake customer-care fraud","investment":"Investment fraud","crypto":"Cryptocurrency fraud",
+ "loan":"Loan fraud","job":"Job fraud","shopping":"Online shopping fraud","service-provider":"Fake service fraud",
+ "malware":"Malware distribution","gambling":"Gambling / betting","illegal":"Illegal content",
+ "payment":"Payment fraud","cyber-fraud":"Other cyber fraud","scam":"Other cyber fraud"}
 
 def record(r,f):
     """One row of the consolidated record in section C of the requirement."""
@@ -204,21 +220,27 @@ def record(r,f):
     level=f.get("blacklist",{}).get("level","Unknown")
     reg=f.get("dates",{}).get("registration")
     gateway=sorted({m.lower() for m in re.findall(GATEWAY,text,re.I)})
-    action=("Monitor" if r[5] in("Rejected","Benign") else "Notice" if can_notice(r)
+    action=("Other (no action)" if r[5] in("Rejected","Benign") or f.get("status")=="Whitelisted or Benign"
+            else ("Block" if f.get("level")=="Critical" else "Notice") if can_notice(r)
             else "Verify" if flags else "Monitor")
+    kind=f.get("site_type") or "Undetermined"
+    if "undetermined" in kind.lower():kind=f.get("ai_type") or kind
+    fraud=next((v for k,v in FRAUD.items() if k in kind.lower()),"Undetermined")
+    hosting=f.get("network",{}).get("hosting")
+    if isinstance(hosting,dict):hosting=" ".join(str(v) for v in hosting.values() if v)
     yes=lambda x:"Yes" if x else "No"
     return {"Complaint ID":r[1],"URL":r[3],"Final URL":f.get("final_url",""),"Domain":f.get("domain",""),
-     "Website Type (AI)":f.get("ai_type",""),"Officer Category":r[6] if r[5]=="Confirmed" else "",
-     "Fraud Type (AI reason)":f.get("ai_reason",""),
+     "Website Type (AI)":kind,"Officer Category":r[6] if r[5]=="Confirmed" else "",
+     "Fraud Type":fraud,"Type Reasons":"; ".join(f.get("type_reasons",[])),
      "Blacklist Status":"Yes" if level=="Confirmed Blacklisted" else "No" if level=="Not Found" else "Unknown",
      "Blacklist Source":f.get("blacklist",{}).get("source",""),
      "Domain Age (days)":(dt.date.today()-dt.date.fromisoformat(reg[:10])).days if reg else "",
-     "Hosting/IP":" ".join(filter(None,[f.get("ip",""),str((f.get("network",{}).get("hosting") or {}) and f.get("network",{}).get("hosting",""))])),
+     "Hosting/IP":" ".join(filter(None,[f.get("ip",""),f.get("network",{}).get("asn",""),hosting])) or "Not checked",
      "Payment Mode":", ".join(k for k,p in MODES.items() if re.search(p,text,re.I)),
      "Payment Gateway":", ".join(gateway) or "Not Identified",
      "Anonymous Transfer":yes({"Anonymous fund transfer","Crypto payment request","Gift card/voucher request"}&set(pay)),
      "Suspicious Payment Indicator":yes(pay),
      "Payment Red Flags":f"{len(pay)}: {', '.join(pay)}","Website Red Flags":f"{len(web)}: {', '.join(web)}",
      "Red-Flag Percentage":f.get("red_flag_percent",""),"Risk Level":f.get("level",""),
-     "AI Confidence":f"{f['type_confidence']}% (rule-based estimate)" if "type_confidence" in f else "Not measured","Evidence Available":yes(f.get("shot") or f.get("evidence")),
-     "Human Verification":r[5],"Reviewer Remarks":r[7],"Action Recommended":action,"Date/Time":f.get("time","")}
+     "AI Confidence":f"{f['type_confidence']}% (rule-based estimate)" if "type_confidence" in f and kind==f.get("site_type") else "Not measured","Evidence Available":yes(f.get("shot") or f.get("evidence")),
+     "Human Verification":r[5],"Reviewer Remarks":r[7],"Action Recommended":action,"Date/Time":f.get("time") or "Not captured"}

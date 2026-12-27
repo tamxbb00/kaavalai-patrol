@@ -3,6 +3,7 @@ import json,re,datetime as dt
 from pathlib import Path
 from urllib.parse import urlparse,unquote
 import requests,dns.resolver
+import evidence
 
 GATEWAYS=("razorpay","payu","cashfree","stripe","paypal","instamojo","ccavenue","billdesk")
 CDNS=("cloudflare","akamai","fastly","cloudfront","incapsula","sucuri")
@@ -27,6 +28,8 @@ def enrich(i,dom):
         i["domain_status"]=r.get("status",[])
         for x in walk(r.get("entities")):
             for v in x.get("vcardArray",[0,[]])[1]:
+                if "registrant" in x.get("roles",[]) and v[0] in("fn","org") and v[3] and not re.search("redacted|privacy|proxy",str(v[3]),re.I):
+                    i["registrant"]=str(v[3])
                 if v[0]=="email":i["abuse_email" if "abuse" in x.get("roles",[]) else "contact_email"]=v[3]
     except Exception:pass
     n={k:q(dom,k) for k in("A","AAAA","CNAME","NS","MX")}
@@ -39,7 +42,13 @@ def enrich(i,dom):
     clue=" ".join(n["CNAME"]+n["NS"]+[n.get("asn","")]).lower()
     n["cdn"]=next((c for c in CDNS if c in clue),"not detected")
     i["network"]=n
-    if i.get("shot"):i["qr"]=read_qr(Path("data")/(i["shot"]+".png"))
+    if i.get("shot"):
+        path=Path("data")/(i["shot"]+".png")
+        i["qr"]=read_qr(path)
+        png=evidence.load(path) if path.exists() else None
+        if png:
+            i["qr_images"]=evidence.qr_images(path.parent,png)
+            i["image_text"]=evidence.image_text(png)
     now=sorted(set().union(*ids_on(i)));log=Path("data/pay_history.jsonl")
     if now:
         old=[x[1] for x in map(json.loads,log.read_text().splitlines()) if x[0]==dom] if log.exists() else []
@@ -55,15 +64,15 @@ def listfile(name):
 
 def read_qr(path):
     try:
-        import cv2
-        img=cv2.imread(str(path));d=getattr(cv2,"QRCodeDetectorAruco",cv2.QRCodeDetector)()
+        import cv2,numpy as np
+        img=cv2.imdecode(np.frombuffer(evidence.load(path),np.uint8),cv2.IMREAD_COLOR);d=getattr(cv2,"QRCodeDetectorAruco",cv2.QRCodeDetector)()
         ok,found,_,_=d.detectAndDecodeMulti(img)
         out=[x for x in found if x] if ok else []
         return out or [x for x in [d.detectAndDecode(img)[0]] if x]
     except Exception:return []
 
 def ids_on(i):
-    s=i.get("text","")+" "+" ".join(unquote(x) for x in i.get("qr",[]))
+    s=i.get("text","")+" "+i.get("image_text","")+" "+" ".join(unquote(x) for x in i.get("qr",[]))
     upi={u.lower() for u in re.findall(r"\b[\w.-]{2,}@[a-z]{2,}\b(?!\.\w)",s,re.I)}
     acc=set(re.findall(r"(?:a/c|account)\s*(?:no|number)?\.?\s*[:\-]?\s*(\d{9,18})",s,re.I))
     return upi,acc
@@ -144,13 +153,27 @@ def report(f,lists):
         for line in Path("data/dns_history.jsonl").read_text().splitlines():
             x=json.loads(line)
             if x[0]==d and x[2]:old.setdefault(x[2],x[1])
+    for row in listfile("dns_feed.csv"):   # domain,ip,date,source from an authorised provider
+        if len(row)>2 and row[0]==d:old.setdefault(row[1],f"{row[2]} ({row[3] if len(row)>3 else 'feed'})")
     seen="page" in f or "text" in f
     every=f.get("flag_details",[])
     top=[("Suggested website type",f.get("site_type")),("Type confidence",f"{f.get('type_confidence',0)}% (estimate)"),("Why this type",f.get("type_reasons")),
      ("Number of red flags",f.get("flag_count",0)),("Applicable criteria",f.get("criteria_applicable",0)),("Weighted risk score",f"{f.get('score',0)}/100"),
      ("Red-flag percentage",f"{f.get('red_flag_percent',0)}%"),("Risk level",f.get("level")),
      ("All flag reasons",[f"{h['flag']} (+{h['weight']}): {h['reason']} [{h['officer']}]" for h in every])]
-    rows=top+[("Summary",f.get("summary")),("தமிழ்",f.get("summary_ta")),("Copied page seen on",f.get("clone_of")),("Domain status",f.get("domain_status")),("Abuse email",f.get("abuse_email")),("Contact email",f.get("contact_email")),
+    b=f.get("blacklist",{});dates=f.get("dates",{})
+    shown=[("URL visited",f.get("url_visited")),("Final URL",f.get("final_url")),("Redirect chain"," → ".join(f.get("redirect_chain",[]))),
+     ("HTTP status"," ".join(str(x) for x in(f.get("http"),f.get("protocol")) if x)),("Page title",f.get("title")),("Visited at",f.get("time")),
+     ("IP address",f.get("ip")),("Registrar",f.get("registrar")),("Registrant",f.get("registrant")),
+     ("Domain created",dates.get("registration","")[:10]),("Domain expires",dates.get("expiration","")[:10]),
+     ("Page elements",f.get("pages")),("Contacts on page",f.get("contacts")),("Suspicious claims",f.get("suspicious_claims")),
+     ("Similar domains",f.get("variants")),("Also in complaints",f.get("repeated_in")),("Related websites",f.get("related")),
+     ("Blacklist level",b.get("level")),("Blacklist source",b.get("source")),("Blacklist date",b.get("date")),
+     ("Blacklist reason",b.get("reason")),("Source confidence",b.get("confidence")),
+     ("DNS A records",n.get("A")),("Certificate SHA-256",f["ssl"].get("sha256") if isinstance(f.get("ssl"),dict) else None),
+     ("Screenshot SHA-256",f.get("shot")),("Page source SHA-256",f.get("html")),("Page metadata",f.get("meta")),
+     ("Text read from images",f.get("image_text","").strip()[:300]),("Attached evidence",[a["name"] for a in f.get("attachments",[])])]
+    rows=shown+top+[("Summary",f.get("summary")),("தமிழ்",f.get("summary_ta")),("Copied page seen on",f.get("clone_of")),("Domain status",f.get("domain_status")),("Abuse email",f.get("abuse_email")),("Contact email",f.get("contact_email")),
      ("Nameservers",n.get("NS")),("MX",["None (accepts no email)" if x.strip()=="0" else x for x in n.get("MX",[])]),("ASN",n.get("asn")),("CDN",n.get("cdn")),("Certificate",certificate(f.get("ssl"))),
      ("IP history",[f"{k} from {v}" for k,v in old.items()]),("Previous action",lists["actioned"].get(d)),("Related blacklisted",near),
      ("Payment modes",p["modes"] if seen else "Website not visited"),("Payment gateway",p["gateway"] or "Not identified"),

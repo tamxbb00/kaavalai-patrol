@@ -96,7 +96,7 @@ class Web(unittest.TestCase):
         r = self.visit("/r1")
         self.assertEqual([u.replace(self.base, "") for u in r["redirect_chain"]], ["/r1", "/r2", "/ok"])
         self.assertEqual((r["final_url"], r["http"]), (self.base + "/ok", 200))
-        self.assertEqual(hashlib.sha256((app.D / (r["shot"] + ".png")).read_bytes()).hexdigest(), r["shot"])
+        self.assertEqual(hashlib.sha256(app.evidence.load(app.D / (r["shot"] + ".png"))).hexdigest(), r["shot"])
 
     def test_login_wall_claims_protocol(self):
         self.assertEqual(self.visit("/profile")["failure_reason"], "Login required")
