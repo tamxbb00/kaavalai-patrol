@@ -101,7 +101,6 @@ def analyse(url,dom,website=True):
         or (n=="registration" and i.get("new_password")) or (n=="contact" and i["contacts"])]
     t=i.get("text","")
     i["https"]=i.get("final_url","").startswith("https://")
-    i["contacts"]=sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)",t)))
     i["claims"]=sorted({m.group().lower() for m in re.finditer(r"guaranteed \w+|double your \w+|rbi approved|government approved|100% \w+|limited time",t,re.I)})
     if website:
         import gaps;gaps.enrich(i,dom)
@@ -135,7 +134,6 @@ def upload(file:UploadFile,live:str=Form("")):
                 info|=assess(text,info)
             else:
                 info={"seen_in":[c for c, in db.execute("select complaint from ind where value=? and complaint!=?",(v,cid))]}
-                if live and "/" in v and "." in v.split("/")[0]:info|=analyse(v,host(v))   # public social/messaging links
                 page=target(t,v)
                 if t=="instagram_handle" and ("instagram_profile","https://instagram.com/"+v.lstrip("@")) in found:page=""
                 if live and page:shotinfo=visit(page,host(page),False);info|=shotinfo

@@ -17,13 +17,32 @@ a{color:#ff8a3d;text-decoration:none}nav{position:fixed;z-index:9;top:12px;left:
 .copy{position:absolute;left:7%;top:32%;max-width:620px;animation:up .7s}.copy h1{font-size:clamp(38px,6vw,72px);line-height:1.05;margin:14px 0;font-weight:600}
 .w{max-width:1150px;margin:auto;padding:60px 20px}h2{font-size:38px;font-weight:600;text-align:center}
 .card{background:linear-gradient(145deg,#ffffff14,#ffffff05);border:1px solid #ffffff1c;border-radius:20px;padding:22px;backdrop-filter:blur(18px);box-shadow:0 20px 50px #0009;transition:.25s;overflow-wrap:anywhere}.card:hover{border-color:#ff6a1a99;box-shadow:0 14px 50px #ff5a0a33}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin:16px 0;align-items:start}.num{font-size:46px;font-weight:800;color:#ff8a3d}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin:16px 0;align-items:stretch}.num{font-size:46px;font-weight:800;color:#ff8a3d}
 .bar{height:8px;border-radius:8px;background:#ffffff14;margin:4px 0 12px}.bar i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#ff3d00,#ffb347);transition:width 1s}
 .drop{display:block;text-align:center;padding:44px;border:2px dashed #ff6a1a;cursor:pointer}.over{background:#ff6a1a33}
 button,.btn{display:inline-block;border:0;border-radius:30px;padding:12px 24px;margin:6px 4px;font:600 14px Manrope,sans-serif;color:#fff;background:linear-gradient(90deg,#ff4d00,#ff8a2a);cursor:pointer;box-shadow:0 8px 24px #ff5a0a55;transition:.2s}button:hover,.btn:hover{transform:translateY(-2px)}button:disabled{opacity:.45}
 input,select{width:100%;padding:12px;margin:5px 0;border-radius:12px;border:1px solid #ffffff2b;background:#101019;color:#fff;font:inherit}input[type=checkbox]{width:auto}
 .tag{display:inline-block;padding:4px 12px;border-radius:20px;font-size:12px;background:#ffffff1a}.Critical,.High{background:#e5342b}.Medium{background:#d97706}.Low{background:#15803d}
-.box{max-width:370px;margin:14vh auto;text-align:center}@keyframes up{from{opacity:0;transform:translateY(30px)}}
+.box{max-width:370px;margin:14vh auto;text-align:center}.card.mini{height:100%;display:flex;flex-direction:column}.card.mini h3{margin:12px 0}.card.mini button{margin-top:auto;align-self:flex-start}
+.veil{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:#000b;backdrop-filter:blur(8px);animation:fade .25s}
+.sheet{width:min(820px,100%);max-height:90vh;overflow:auto;padding:26px;border-radius:24px;background:#12121a;border:1px solid #ff6a1a55;box-shadow:0 30px 90px #000;animation:pop .35s cubic-bezier(.2,.9,.3,1.2);overflow-wrap:anywhere;line-height:1.5}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px}.sheet h4{margin:22px 0 8px;color:#ff8a3d}
+.kv{display:grid;grid-template-columns:190px 1fr;border:1px solid #ffffff1c;border-radius:14px;overflow:hidden;font-size:14px}.kv>*{padding:9px 14px;border-bottom:1px solid #ffffff12}.kv b{color:#aeb0c0;background:#ffffff08}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px}@media(max-width:600px){.kv,.two{grid-template-columns:1fr}}
+@keyframes fade{from{opacity:0}}@keyframes pop{from{opacity:0;transform:translateY(40px) scale(.92)}}
+.card.mini{display:flex;flex-direction:column;height:100%}.card.mini button{margin-top:auto;align-self:flex-start}
+.deck{position:fixed;inset:0;z-index:60;display:grid;gap:14px;padding:14px;background:#000c;backdrop-filter:blur(10px);animation:fade .25s}
+.n1{grid-template:minmax(0,1fr)/minmax(0,820px);justify-content:center}
+.n2{grid-template:minmax(0,min(88vh,48vw))/repeat(2,minmax(0,min(88vh,48vw)));place-content:center}
+.n3{grid-template:repeat(2,minmax(0,1fr))/repeat(4,minmax(0,1fr))}.n3>:nth-child(1){grid-column:2/4}.n3>:nth-child(2){grid-column:1/3;grid-row:2}.n3>:nth-child(3){grid-column:3/5;grid-row:2}
+.pane{position:relative;display:flex;flex-direction:column;min-height:0;border-radius:22px;background:#12121a;border:1px solid #ff6a1a55;box-shadow:0 30px 80px #000;animation:pop .4s cubic-bezier(.2,.9,.3,1.2);overflow:hidden}
+.head{display:flex;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid #ffffff1c}.head b{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.head button{padding:6px 12px}
+.body{overflow:auto;padding:14px 16px;font-size:14px;overflow-wrap:anywhere}.body h4{margin:18px 0 6px;color:#ff8a3d}
+.kv{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.kv>*{padding:7px 10px;border-bottom:1px solid #ffffff14}.kv b{color:#aeb0c0}
+.pick{position:absolute;inset:0;overflow:auto;padding:16px;background:#12121af8;animation:pop .3s}.pick button{display:block;width:100%;text-align:left;box-shadow:none;background:#ffffff14}
+@keyframes fade{from{opacity:0}}@keyframes pop{from{opacity:0;transform:translateY(40px) scale(.9)}}
+@media(max-width:760px){.deck{display:block;overflow:auto}.pane{height:85vh;margin-bottom:12px}}
+@keyframes up{from{opacity:0;transform:translateY(30px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.hero{height:100vh}}
 .quietable{transition:opacity .6s,visibility .6s}.quiet{opacity:0;visibility:hidden}
 .soc{max-width:1320px;margin:auto;padding:80px 16px 40px;display:flex;gap:14px;scroll-margin-top:20px}
@@ -46,18 +65,35 @@ input,select{width:100%;padding:12px;margin:5px 0;border-radius:12px;border:1px 
 JS="""<div id=root></div><script src=/react.js></script><script src=/dom.js></script><script>
 const h=React.createElement,{useState,useEffect}=React;
 const tilt={onMouseMove:e=>{const c=e.currentTarget,r=c.getBoundingClientRect();c.style.transform=`rotateY(${((e.clientX-r.left)/r.width-.5)*5}deg) rotateX(${(.5-(e.clientY-r.top)/r.height)*5}deg)`},onMouseLeave:e=>e.currentTarget.style.transform=''};
-function Item({x,types,reload}){const[open,set]=useState(false),[msg,say]=useState('');
+function Item({x}){return h('div',{className:'card mini'},h('div',null,h('span',{className:'tag'},x.type.replaceAll('_',' ')),' ',x.level&&h('span',{className:'tag '+x.level},x.level+' '+x.score)),
+  h('h3',null,x.value),h('div',null,'Complaint '+x.complaint+' · '+x.review),x.status&&h('div',null,x.status),x.failure&&h('div',null,'⚠ '+x.failure),
+  h('button',{onClick:()=>dispatchEvent(new CustomEvent('open-card',{detail:x.id}))},'Review'))}
+function Pane({x,types,reload,close,others,add}){const[msg,say]=useState(''),[choose,setChoose]=useState(false);
  const save=async e=>{e.preventDefault();const r=await fetch('/review/'+x.id,{method:'POST',body:new FormData(e.target)});say(r.ok?'Saved ✓':'Could not save');reload()};
- return h('div',{className:'card'},h('span',{className:'tag'},x.type.replaceAll('_',' ')),' ',x.level&&h('span',{className:'tag '+x.level},x.level+' '+x.score),
-  h('h3',null,x.value),h('div',null,'Complaint '+x.complaint+' · '+x.review),x.status&&h('div',null,'Website status: '+x.status),x.failure&&h('div',null,'⚠ '+x.failure),
-  x.details.length>0&&h('details',null,h('summary',null,'Domain and payment details'),x.details.map(([k,v])=>h('div',{key:k},h('b',null,k+': '),v))),
-  x.shot&&h('a',{href:'/shot/'+x.shot,target:'_blank'},'View screenshot'),h('div',null,h('button',{onClick:()=>set(!open)},open?'Close':'Review')),
-  open&&h('form',{onSubmit:save},x.flags.map((f,n)=>h('label',{key:n},f.flag+' — '+f.reason,h('select',{name:'flag'+n,defaultValue:f.officer},['Pending','Confirmed','Rejected'].map(o=>h('option',{key:o},o))))),
-   h('select',{name:'review',defaultValue:x.review},['Pending','Confirmed','Rejected','Needs examination','Benign'].map(o=>h('option',{key:o},o))),
-   h('select',{name:'category',defaultValue:x.category},h('option',{value:''},'Choose category'),types.map(o=>h('option',{key:o},o))),
-   h('input',{name:'evidence',placeholder:'Supporting evidence',defaultValue:x.evidence}),h('input',{name:'remarks',placeholder:'Remarks',defaultValue:x.remarks}),h('button',null,'Save'),' ',msg),
-  open&&x.domain&&h('form',{onSubmit:async e=>{e.preventDefault();await fetch('/list',{method:'POST',body:new FormData(e.target)});reload()}},h('input',{type:'hidden',name:'domain',value:x.domain}),h('select',{name:'choice',required:true},[['','Mark website as'],['blacklist','Blacklist'],['whitelist','Genuine'],['monitoring','Monitor'],['actioned','Action taken'],['clear','Remove marking']].map(([v,t])=>h('option',{key:v,value:v},t))),h('button',null,'Set')),
-  x.notice&&h('div',null,h('a',{className:'btn',href:'/notice/'+x.id},'Word notice'),h('a',{className:'btn',href:'/pdf/'+x.id},'PDF notice')))}
+ const pick=(name,value,list)=>h('select',{name,defaultValue:value},list.map(o=>h('option',{key:o},o)));
+ const rows=[['Complaint',x.complaint],['Officer review',x.review],['Website status',x.status],['Page check',x.failure]].concat(x.details).filter(([k,v])=>v&&!['-','Website not visited','Not identified'].includes(v));
+ return h('section',{className:'pane',role:'dialog'},
+  h('div',{className:'head'},x.level&&h('span',{className:'tag '+x.level},x.score),h('b',{title:x.value},x.value),h('button',{onClick:close,'aria-label':'Close'},'✕')),
+  h('div',{className:'body'},h('div',{className:'kv'},rows.map(([k,v])=>h(React.Fragment,{key:k},h('b',null,k),h('span',null,v)))),
+   x.shot&&h('a',{className:'btn',href:'/shot/'+x.shot,target:'_blank'},'View screenshot'),
+   h('h4',null,'Officer review'),h('form',{onSubmit:save},x.flags.map((f,n)=>h('label',{key:n},f.flag+' — '+f.reason,pick('flag'+n,f.officer,['Pending','Confirmed','Rejected']))),
+    pick('review',x.review,['Pending','Confirmed','Rejected','Needs examination','Benign']),
+    h('select',{name:'category',defaultValue:x.category},h('option',{value:''},'Choose category'),types.map(o=>h('option',{key:o},o))),
+    h('input',{name:'evidence',placeholder:'Supporting evidence',defaultValue:x.evidence}),h('input',{name:'remarks',placeholder:'Remarks',defaultValue:x.remarks}),h('button',null,'Save review'),' ',msg),
+   x.domain&&h('form',{onSubmit:async e=>{e.preventDefault();await fetch('/list',{method:'POST',body:new FormData(e.target)});reload()}},h('h4',null,'Website marking'),h('input',{type:'hidden',name:'domain',value:x.domain}),
+    h('select',{name:'choice',required:true},[['','Mark website as'],['blacklist','Blacklist'],['whitelist','Genuine'],['monitoring','Monitor'],['actioned','Action taken'],['clear','Remove marking']].map(([v,t])=>h('option',{key:v,value:v},t))),h('button',null,'Set')),
+   x.notice&&h('div',null,h('a',{className:'btn',href:'/notice/'+x.id},'Word notice'),h('a',{className:'btn',href:'/pdf/'+x.id},'PDF notice')),
+   add&&others.length>0&&h('div',null,h('button',{onClick:()=>setChoose(true)},'＋ Open another review'))),
+  choose&&h('div',{className:'pick'},h('button',{onClick:()=>setChoose(false)},'← Back'),others.map(o=>h('button',{key:o.id,onClick:()=>{setChoose(false);add(o.id)}},o.value+' · '+o.complaint))))}
+function Deck({d,reload}){const[ids,set]=useState([]);
+ const add=id=>set(a=>a.includes(id)||a.length>=3?a:[...a,id]);
+ useEffect(()=>{const open=e=>set([e.detail]),key=e=>e.key==='Escape'&&set(a=>a.slice(0,-1));addEventListener('open-card',open);addEventListener('keydown',key);
+  return()=>{removeEventListener('open-card',open);removeEventListener('keydown',key)}},[]);
+ const shown=ids.map(i=>d.items.find(x=>x.id===i)).filter(Boolean);
+ useEffect(()=>{document.body.style.overflow=shown.length?'hidden':''},[shown.length]);
+ if(!shown.length)return null;
+ return ReactDOM.createPortal(h('div',{className:'deck n'+shown.length},shown.map(x=>h(Pane,{key:x.id,x,types:d.types,reload,close:()=>set(a=>a.filter(i=>i!==x.id)),
+  others:d.items.filter(o=>!ids.includes(o.id)),add:ids.length<3?add:null}))),document.body)}
 function Hero(){const[step,setStep]=useState(0),[src,setSrc]=useState(),[quiet,setQuiet]=useState(false);
  useEffect(()=>{fetch('/hero.mp4').then(r=>r.ok&&r.blob()).then(b=>b&&setSrc(URL.createObjectURL(b)));
   const id=setInterval(()=>setStep(n=>(n+1)%3),5000);return()=>clearInterval(id)},[]);
@@ -96,7 +132,7 @@ function App(){const[d,set]=useState({items:[],types:[]}),[file,pick]=useState(n
  const jump=id=>document.getElementById(id).scrollIntoView();
  const show=v=>{find(v);setLevel('All');jump('results')};
  const list=d.items.filter(x=>(level==='All'||x.level===level)&&(x.complaint+' '+x.value).toLowerCase().includes(q.toLowerCase()));
- return h(React.Fragment,null,h('nav',null,h('b',null,'Kaaval',h('i',null,'AI')),h('a',{href:'#work'},'Dashboard'),h('a',{href:'/tools'},'Tools'),h('a',{href:'/export'},'CSV'),h('a',{href:'/xlsx'},'Excel'),h('a',{href:'/logout'},'Log out')),h(Hero),
+ return h(React.Fragment,null,h(Deck,{d,reload:load}),h('nav',null,h('b',null,'Kaaval',h('i',null,'AI')),h('a',{href:'#work'},'Dashboard'),h('a',{href:'/tools'},'Tools'),h('a',{href:'/export'},'CSV'),h('a',{href:'/xlsx'},'Excel'),h('a',{href:'/logout'},'Log out')),h(Hero),
  h('div',{className:'soc',id:'work'},
   h('div',{className:'rail'},[['▦','Dashboard','#work'],['⬆','Upload','#upload'],['☰','Results','#results'],['⚙','Tools','/tools'],['⇩','Export','/export']].map(([i,t,u])=>h('a',{key:t,href:u,title:t,'aria-label':t},i))),
   h('div',{className:'main'},h(Dash,{items:d.items,level,setLevel,show}),

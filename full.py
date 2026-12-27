@@ -4,6 +4,7 @@ from reportlab.platypus import SimpleDocTemplate,Paragraph
 from reportlab.lib.styles import getSampleStyleSheet
 from fastapi import Request
 from fastapi.responses import HTMLResponse,Response,RedirectResponse
+import monitor
 from app import app,db,analyse,refresh,e,D,records,safe
 from intel import assess,notice_lines,can_notice
 
@@ -63,19 +64,18 @@ def deep(dom):
             new["ai_page"]=classify(new["text"][:1500])
         except Exception:new["ai_page"]="unavailable"
     with LOCK:
-        for k in("ip","final_url","http","title","text_hash","error"):
-            if "checked" in old and old.get(k)!=new.get(k):db.execute("insert into alert values(?,?,?)",(new["time"],dom,f"{k}: {old.get(k)} -> {new.get(k)}"))
         for i,_,_ in rows:
             info=db.execute("select info from ind where id=?",(i,)).fetchone()[0]   # keep officer edits made meanwhile
             base={k:v for k,v in json.loads(info).items() if k!="error"}
             merged=base|new|{"checked":True};merged|=assess(base.get("complaint_text",""),merged) if "shot" in new else {}
             db.execute("update ind set info=? where id=?",(json.dumps(merged),i))
         refresh()
+        monitor.check(db,json.loads(db.execute("select info from ind where id=?",(rows[0][0],)).fetchone()[0]));db.commit()
 
 def watch():
     while True:
         time.sleep(6*3600)
-        for d in {json.loads(x).get("domain") for x, in db.execute("select info from ind").fetchall() if json.loads(x).get("checked")}:
+        for d in {json.loads(x).get("domain") for x, in db.execute("select info from ind").fetchall() if json.loads(x).get("checked") or json.loads(x).get("url_visited")}:
             try:deep(d)
             except Exception as x:log(f"monitor failed {d}: {type(x).__name__}")
 threading.Thread(target=watch,daemon=True).start()
