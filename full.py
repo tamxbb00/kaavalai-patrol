@@ -56,7 +56,6 @@ def deep(dom):
     if not rows:return
     old=json.loads(rows[0][2])
     new=analyse(rows[0][1],dom)
-    if "ip" in new:new["network"]=network(dom,new["ip"])
     if "text" in new:
         new["payments"]=payments(new["text"]);new["text_hash"]=hashlib.sha256(new["text"].encode()).hexdigest()
         try:

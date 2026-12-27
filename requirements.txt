@@ -8,3 +8,5 @@ python-multipart
 playwright
 dnspython
 reportlab
+truststore
+opencv-python-headless

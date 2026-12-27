@@ -1,5 +1,6 @@
 import json,urllib.request
-import ui
+import ui,gaps
+from intel import load_lists
 from app import db,D,TYPES,can_notice
 
 LIBS={"react.js":"react/18.3.1/umd/react.production.min.js","dom.js":"react-dom/18.3.1/umd/react-dom.production.min.js"}
@@ -23,7 +24,24 @@ button,.btn{display:inline-block;border:0;border-radius:30px;padding:12px 24px;m
 input,select{width:100%;padding:12px;margin:5px 0;border-radius:12px;border:1px solid #ffffff2b;background:#101019;color:#fff;font:inherit}input[type=checkbox]{width:auto}
 .tag{display:inline-block;padding:4px 12px;border-radius:20px;font-size:12px;background:#ffffff1a}.Critical,.High{background:#e5342b}.Medium{background:#d97706}.Low{background:#15803d}
 .box{max-width:370px;margin:14vh auto;text-align:center}@keyframes up{from{opacity:0;transform:translateY(30px)}}
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.hero{height:100vh}}</style>"""
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.hero{height:100vh}}
+.quietable{transition:opacity .6s,visibility .6s}.quiet{opacity:0;visibility:hidden}
+.soc{max-width:1320px;margin:auto;padding:80px 16px 40px;display:flex;gap:14px;scroll-margin-top:20px}
+.rail{position:sticky;top:90px;align-self:flex-start;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:30px;background:#ffffff0a;border:1px solid #ffffff1c}
+.rail a{width:38px;height:38px;display:grid;place-items:center;border-radius:14px;color:#aab;font-size:18px}.rail a:hover,.rail a:first-child{background:#ff6a1a;color:#fff}
+.main{flex:1;min-width:0}.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.top h2{font-size:28px;margin:6px 0}
+.pills button{background:#ffffff12;box-shadow:none;padding:8px 14px;margin:2px}.pills button.on{background:#ff6a1a}
+.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px;margin:14px 0}.bento .card{padding:18px}.bento h4{margin:0;font-size:14px;font-weight:600;color:#cfd0dc}
+.s3{grid-column:span 3}.s5{grid-column:span 5}.s7{grid-column:span 7}.s9{grid-column:span 9}.r2{grid-row:span 2}
+.big{font-size:32px;font-weight:800;margin:4px 0}.red{color:#ff5b4d}.blue{color:#5aa2ff}.green{color:#2fd39a}.dim{color:#9a9bb0;font-size:12px}
+.chart{width:100%;height:80px;display:block}.heat{display:grid;grid-template-columns:repeat(10,1fr);gap:4px;margin-top:8px}.heat i{aspect-ratio:1;border-radius:4px;background:#ffffff10}
+.cols{display:flex;gap:8px;height:80px;align-items:flex-end}.cols div{flex:1;text-align:center;height:100%;display:flex;flex-direction:column;justify-content:flex-end}.cols i{display:block;border-radius:5px 5px 2px 2px;background:#2fd39a;min-height:3px}
+.feed{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px;margin-top:8px;border-radius:12px;background:#ffffff0d;cursor:pointer}.feed span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}.tile{display:block;padding:12px;border-radius:14px;background:#ffffff0d;border:1px solid #ffffff14;color:#fff}.tile:hover{border-color:#ff6a1a}.tile b{display:block;font-size:22px}
+.bento .hot{background:linear-gradient(150deg,#ff6a1a,#d9261c);border:0}.hot .dim,.hot h4{color:#fff}
+@media(max-width:1000px){.s3,.s5,.s7,.s9{grid-column:span 6}.r2{grid-row:auto}.s7,.s9,.s5{grid-column:span 12}}
+@media(max-width:640px){.rail{display:none}.s3{grid-column:span 12}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>"""
 
 JS="""<div id=root></div><script src=/react.js></script><script src=/dom.js></script><script>
 const h=React.createElement,{useState,useEffect}=React;
@@ -32,6 +50,7 @@ function Item({x,types,reload}){const[open,set]=useState(false),[msg,say]=useSta
  const save=async e=>{e.preventDefault();const r=await fetch('/review/'+x.id,{method:'POST',body:new FormData(e.target)});say(r.ok?'Saved ✓':'Could not save');reload()};
  return h('div',{className:'card'},h('span',{className:'tag'},x.type.replaceAll('_',' ')),' ',x.level&&h('span',{className:'tag '+x.level},x.level+' '+x.score),
   h('h3',null,x.value),h('div',null,'Complaint '+x.complaint+' · '+x.review),x.status&&h('div',null,'Website status: '+x.status),x.failure&&h('div',null,'⚠ '+x.failure),
+  x.details.length>0&&h('details',null,h('summary',null,'Domain and payment details'),x.details.map(([k,v])=>h('div',{key:k},h('b',null,k+': '),v))),
   x.shot&&h('a',{href:'/shot/'+x.shot,target:'_blank'},'View screenshot'),h('div',null,h('button',{onClick:()=>set(!open)},open?'Close':'Review')),
   open&&h('form',{onSubmit:save},x.flags.map((f,n)=>h('label',{key:n},f.flag+' — '+f.reason,h('select',{name:'flag'+n,defaultValue:f.officer},['Pending','Confirmed','Rejected'].map(o=>h('option',{key:o},o))))),
    h('select',{name:'review',defaultValue:x.review},['Pending','Confirmed','Rejected','Needs examination','Benign'].map(o=>h('option',{key:o},o))),
@@ -39,43 +58,76 @@ function Item({x,types,reload}){const[open,set]=useState(false),[msg,say]=useSta
    h('input',{name:'evidence',placeholder:'Supporting evidence',defaultValue:x.evidence}),h('input',{name:'remarks',placeholder:'Remarks',defaultValue:x.remarks}),h('button',null,'Save'),' ',msg),
   open&&x.domain&&h('form',{onSubmit:async e=>{e.preventDefault();await fetch('/list',{method:'POST',body:new FormData(e.target)});reload()}},h('input',{type:'hidden',name:'domain',value:x.domain}),h('select',{name:'choice',required:true},[['','Mark website as'],['blacklist','Blacklist'],['whitelist','Genuine'],['monitoring','Monitor'],['actioned','Action taken'],['clear','Remove marking']].map(([v,t])=>h('option',{key:v,value:v},t))),h('button',null,'Set')),
   x.notice&&h('div',null,h('a',{className:'btn',href:'/notice/'+x.id},'Word notice'),h('a',{className:'btn',href:'/pdf/'+x.id},'PDF notice')))}
-function Hero(){const[step,setStep]=useState(0),[src,setSrc]=useState();
+function Hero(){const[step,setStep]=useState(0),[src,setSrc]=useState(),[quiet,setQuiet]=useState(false);
  useEffect(()=>{fetch('/hero.mp4').then(r=>r.ok&&r.blob()).then(b=>b&&setSrc(URL.createObjectURL(b)));
   const id=setInterval(()=>setStep(n=>(n+1)%3),5000);return()=>clearInterval(id)},[]);
+ // The video shows its own words from 33s to 48s, and is blank white after 52s.
+ const tick=e=>{const v=e.currentTarget;if(v.currentTime>=51.5)v.currentTime=0;setQuiet(v.currentTime>=33&&v.currentTime<48.3)};
  const c=[['Protect citizens from online fraud','Turn daily complaints into clear, linked evidence.'],['Find the scam behind the link','Extract phones, UPI IDs and websites, then flag look-alikes.'],['Officers stay in control','AI suggests. A person reviews and decides.']][step];
- return h('section',{className:'hero'},h('div',{className:'stick'},h('video',{src,autoPlay:true,loop:true,muted:true,playsInline:true}),h('div',{className:'shade'}),
-  h('div',{className:'copy',key:step},h('span',{className:'tag'},'Built for cyber patrolling'),h('h1',null,c[0]),h('p',null,c[1]),h('a',{className:'btn',href:'#work'},'Upload complaints ↗'))))}
-function App(){const[d,set]=useState({items:[],types:[]}),[file,pick]=useState(null),[live,setLive]=useState(false),[busy,setBusy]=useState(false),[msg,say]=useState(''),[q,find]=useState(''),[over,drag]=useState(false);
+ const q='quietable'+(quiet?' quiet':'');
+ return h('section',{className:'hero'},h('div',{className:'stick'},h('video',{src,autoPlay:true,loop:true,muted:true,playsInline:true,onTimeUpdate:tick}),h('div',{className:'shade '+q}),
+  h('div',{className:q},h('div',{className:'copy',key:step},h('span',{className:'tag'},'Built for cyber patrolling'),h('h1',null,c[0]),h('p',null,c[1]),h('a',{className:'btn',href:'#work'},'Upload complaints ↗')))))}
+const LEVELS=['Critical','High','Medium','Low'],COLOR={Critical:'#ff3b30',High:'#ff7a1a',Medium:'#f5b301',Low:'#2fd39a'};
+function Area({v,stroke,label,cap=1}){if(!v.length)return h('div',{className:'chart dim'},'No data yet');
+ const a=v.length<2?[v[0],v[0]]:v,max=Math.max(...a,cap),pts=a.map((y,i)=>(i*200/(a.length-1))+','+(74-68*y/max)).join(' ');
+ return h('svg',{className:'chart',viewBox:'0 0 200 80',preserveAspectRatio:'none',role:'img','aria-label':label},h('polygon',{points:'0,80 '+pts+' 200,80',fill:stroke,opacity:.22}),h('polyline',{points:pts,fill:'none',stroke,strokeWidth:2,vectorEffect:'non-scaling-stroke'}))}
+function Dash({items,level,setLevel,show}){
+ const total=items.length,sites=items.filter(x=>x.level),by=l=>sites.filter(x=>x.level===l).length,done=items.filter(x=>x.review!=='Pending').length,pct=total?Math.round(100*done/total):0;
+ const flags={};items.forEach(x=>x.flags.filter(f=>f.officer!=='Rejected').forEach(f=>flags[f.flag]=(flags[f.flag]||0)+1));
+ const top=Object.entries(flags).sort((a,b)=>b[1]-a[1]).slice(0,6),next=items.find(x=>x.review==='Pending');
+ const verdicts=[['Pending','Wait'],['Confirmed','Conf'],['Rejected','Rej'],['Needs examination','Exam'],['Benign','Safe']].map(([v,t])=>[t,items.filter(x=>x.review===v).length]),most=Math.max(1,...verdicts.map(v=>v[1]));
+ const card=(cls,title,...kids)=>h('div',{className:'card '+cls},h('h4',null,title),...kids);
+ const tiles=[['Extraction',total,'indicators','#work'],['Look-alikes',items.filter(x=>x.flags.some(f=>/look-?alike/i.test(f.flag))).length,'flagged','/tools'],['Screenshots',items.filter(x=>x.shot).length,'captured','#results'],['Blacklist',items.filter(x=>x.status==='Blacklisted').length,'matches','/tools'],
+  ['Payment',items.filter(x=>x.flags.some(f=>f.group==='payment')).length,'with red flags','#results'],['Failed visits',items.filter(x=>x.failure).length,'recorded','#results'],['Notices',items.filter(x=>x.notice).length,'ready','#results'],['Export','⇩','CSV report','/export']];
+ return h(React.Fragment,null,
+  h('div',{className:'top'},h('h2',null,'Security Operations Center'),h('div',{className:'pills'},['All',...LEVELS].map(l=>h('button',{key:l,className:level===l?'on':'',onClick:()=>setLevel(l)},l+' '+(l==='All'?total:by(l)))))),
+  h('div',{className:'bento'},
+   card('s3','Threat Detection',h('div',{className:'big red'},by('Critical')+by('High')),h('div',{className:'dim'},'high and critical websites'),h(Area,{v:sites.map(x=>x.score||0).reverse(),stroke:'#ff5b4d',cap:100,label:'Website risk scores'})),
+   card('s3','Indicator Events',h('div',{className:'big blue'},total),h('div',{className:'dim'},'latest 40; darker means lower risk'),h('div',{className:'heat'},Array.from({length:40},(_,i)=>{const x=items[i];return h('i',{key:i,title:x?x.value:'',style:x?{background:'#5aa2ff',opacity:x.level?.35+Math.min(x.score||0,100)/155:.35}:{}})}))),
+   card('s3','Review Health',h('div',{className:'big green'},pct+'%'),h('div',{className:'dim'},'reviewed by an officer'),h('div',{className:'cols'},verdicts.map(([t,n])=>h('div',{key:t,title:t+': '+n},h('i',{style:{height:(70*n/most)+'%'}}),h('span',{className:'dim'},t))))),
+   card('s3 r2','Recent Indicators',total?items.slice(0,6).map(x=>h('div',{key:x.id,className:'feed',role:'button',tabIndex:0,onClick:()=>show(x.value),onKeyDown:e=>e.key==='Enter'&&show(x.value)},h('span',null,x.value,h('div',{className:'dim'},x.complaint)),h('span',{className:'tag '+(x.level||'')},x.level||x.type.split('_')[0]))):h('p',{className:'dim'},'Upload a file to begin.')),
+   card('s9','Review Progress',h('div',{className:'top'},h('div',{className:'big'},done+'/'+total),h('div',{className:'dim'},(total-done)+' waiting for an officer'),h('button',{disabled:!next,onClick:()=>show(next.value)},'Review next')),h('div',{className:'bar'},h('i',{style:{width:pct+'%',background:'#2fd39a'}}))),
+   card('s7','Security Tools',h('div',{className:'tiles'},tiles.map(([t,n,d,u])=>h('a',{key:t,className:'tile',href:u},t,h('b',null,n),h('span',{className:'dim'},d))))),
+   card('s5 hot','Red Flag Analytics',h(Area,{v:top.map(t=>t[1]),stroke:'#fff',label:'Most common red flags'}),top.map(([name,n])=>h('div',{key:name,className:'top'},h('span',{className:'dim'},name),h('b',null,n))))))}
+function App(){const[d,set]=useState({items:[],types:[]}),[file,pick]=useState(null),[live,setLive]=useState(false),[busy,setBusy]=useState(false),[msg,say]=useState(''),[q,find]=useState(''),[over,drag]=useState(false),[level,setLevel]=useState('All');
  const load=()=>fetch('/api/data').then(r=>r.json()).then(set);useEffect(()=>{load()},[]);
  const go=async()=>{setBusy(true);say('');const f=new FormData();f.append('file',file);if(live)f.append('live','on');
-  try{const r=await fetch('/upload',{method:'POST',body:f});say(r.ok?'Done! Results are below.':await r.text());await load()}catch(e){say('Upload failed. Is the app running?')}setBusy(false)};
- const n=new Set(d.items.map(x=>x.complaint)).size;
- const count=l=>d.items.filter(x=>x.level===l).length;
+  try{const r=await fetch('/upload',{method:'POST',body:f});say(r.ok?'Done! The dashboard is updated.':await r.text());await load()}catch(e){say('Upload failed. Is the app running?')}setBusy(false)};
+ const jump=id=>document.getElementById(id).scrollIntoView();
+ const show=v=>{find(v);setLevel('All');jump('results')};
+ const list=d.items.filter(x=>(level==='All'||x.level===level)&&(x.complaint+' '+x.value).toLowerCase().includes(q.toLowerCase()));
  return h(React.Fragment,null,h('nav',null,h('b',null,'Kaaval',h('i',null,'AI')),h('a',{href:'#work'},'Dashboard'),h('a',{href:'/tools'},'Tools'),h('a',{href:'/export'},'CSV'),h('a',{href:'/xlsx'},'Excel'),h('a',{href:'/logout'},'Log out')),h(Hero),
- h('div',{className:'w',id:'work'},h('h2',null,'Security Operations'),
-  h('div',{className:'grid'},[['Complaints',n],['Indicators',d.items.length],['To review',d.items.filter(x=>x.review==='Pending').length]].map(([a,b])=>h('div',{key:a,className:'card'},a,h('div',{className:'num'},b))),
-   h('div',{className:'card'},['Critical','High','Medium','Low'].map(l=>h('div',{key:l},l+' · '+count(l),h('div',{className:'bar'},h('i',{style:{width:(100*count(l)/(d.items.length||1))+'%'}})))))),
- h('label',{className:'card drop'+(over?' over':''),onDragOver:e=>{e.preventDefault();drag(true)},onDragLeave:()=>drag(false),onDrop:e=>{e.preventDefault();drag(false);pick(e.dataTransfer.files[0])}},
-   h('div',{className:'num'},'⬆'),
-   file?file.name:'Drop your CSV or Excel file here, or click to choose',h('input',{type:'file',accept:'.csv,.xlsx',hidden:true,onChange:e=>pick(e.target.files[0])})),
-  h('label',null,h('input',{type:'checkbox',checked:live,onChange:e=>setLive(e.target.checked)}),' Visit websites (needs internet) '),h('button',{disabled:!file||busy,onClick:go},busy?'Analysing… please wait':'Analyse'),h('div',{role:'status'},msg),
-  h('input',{placeholder:'Search complaint, link, phone or UPI',onChange:e=>find(e.target.value.toLowerCase())}),
-  d.items.length===0&&h('div',{className:'card'},'No results yet. Upload a file to begin.'),
-  h('div',{className:'grid'},d.items.filter(x=>(x.complaint+x.value).toLowerCase().includes(q)).map(x=>h(Item,{key:x.id,x,types:d.types,reload:load})))))}
+ h('div',{className:'soc',id:'work'},
+  h('div',{className:'rail'},[['▦','Dashboard','#work'],['⬆','Upload','#upload'],['☰','Results','#results'],['⚙','Tools','/tools'],['⇩','Export','/export']].map(([i,t,u])=>h('a',{key:t,href:u,title:t,'aria-label':t},i))),
+  h('div',{className:'main'},h(Dash,{items:d.items,level,setLevel,show}),
+   h('label',{id:'upload',className:'card drop'+(over?' over':''),onDragOver:e=>{e.preventDefault();drag(true)},onDragLeave:()=>drag(false),onDrop:e=>{e.preventDefault();drag(false);pick(e.dataTransfer.files[0])}},
+    h('div',{className:'num'},'⬆'),file?file.name:'Drop your CSV or Excel file here, or click to choose',h('input',{type:'file',accept:'.csv,.xlsx',hidden:true,onChange:e=>pick(e.target.files[0])})),
+   h('label',null,h('input',{type:'checkbox',checked:live,onChange:e=>setLive(e.target.checked)}),' Visit websites (needs internet) '),h('button',{disabled:!file||busy,onClick:go},busy?'Analysing… please wait':'Analyse'),h('div',{role:'status'},msg),
+   h('input',{id:'results',style:{scrollMarginTop:90},value:q,placeholder:'Search complaint, link, phone or UPI',onChange:e=>find(e.target.value)}),
+   list.length===0&&h('div',{className:'card'},d.items.length?'Nothing matches this filter.':'No results yet. Upload a file to begin.'),
+   h('div',{className:'grid'},list.map(x=>h(Item,{key:x.id,x,types:d.types,reload:load}))))))}
 ReactDOM.createRoot(document.getElementById('root')).render(h(App));</script>"""
 
 def data():
-    out=[]
+    out=[];lists=load_lists()
     for r in db.execute("select * from ind order by id desc").fetchall():
         f=json.loads(r[4])
         out.append(dict(id=r[0],complaint=r[1],type=r[2],value=r[3],review=r[5],category=r[6],remarks=r[7],evidence=f.get("evidence",""),
-            level=f.get("level"),score=f.get("score"),status=f.get("status"),domain=f.get("domain"),failure=f.get("failure_reason"),shot=f.get("shot"),flags=f.get("flag_details",[]),notice=can_notice(r)))
+            level=f.get("level"),score=f.get("score"),status=f.get("status"),domain=f.get("domain"),failure=f.get("failure_reason"),shot=f.get("shot"),flags=f.get("flag_details",[]),notice=can_notice(r),details=gaps.report(f,lists) if f.get("domain") else []))
     return {"items":out,"types":TYPES}
 
 def login_page(msg=""):
     return (STYLE+f"""<div class="card box"><h1>KaavalAI</h1><p>Cyber Patrol &middot; TAMX Wize Technologies</p><form method=post action=/login>
 <input name=user placeholder=Username required autofocus><input name=password type=password placeholder=Password required><button>Sign in</button></form><p>{msg}</p></div>""").encode()
 ui.login_page=login_page
+
+# Tools and other server pages: same theme as the dashboard
+ui.CSS=(STYLE+"""<style>body{padding:90px 4% 40px}h2,h3{text-align:left;font-weight:600}h2{font-size:28px;margin:6px 0 16px}h3{margin:28px 0 8px;color:#ff8a3d}
+table{width:100%;border-collapse:separate;border-spacing:0;background:#ffffff0a;border:1px solid #ffffff1c;border-radius:20px;overflow:hidden}
+td,th{border:0!important;border-bottom:1px solid #ffffff14!important;padding:12px 16px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+tr:first-child td,tr:first-child th{background:#ff6a1a22;color:#ffb347;font-weight:600}tr:hover td{background:#ffffff0a}
+input,select{width:auto;max-width:100%;margin:5px}pre{white-space:pre-wrap}main{display:block;max-width:1320px;margin:auto}</style>""").encode()
+ui.NAV=b"<nav><b>Kaaval<i>AI</i></b><a href=/#work>Dashboard</a><a href=/tools>Tools</a><a href=/export>CSV</a><a href=/xlsx>Excel</a><a href=/logout>Log out</a></nav>"
 
 async def app(scope,receive,send):
     path=scope.get("path")

@@ -93,5 +93,25 @@
   "content",
   "rbi approved|government of india|income tax refund|kyc (update|expired)",
   20
+ ],
+ "UPI ID does not match the website name": [
+  "payment",
+  "@upi_mismatch",
+  15
+ ],
+ "Payment link or page on another domain": [
+  "payment",
+  "@offsite_pay",
+  20
+ ],
+ "Unidentified payment gateway": [
+  "payment",
+  "@unknown_gateway",
+  20
+ ],
+ "Cryptocurrency-only payment": [
+  "payment",
+  "@crypto_only",
+  25
  ]
 }

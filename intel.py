@@ -1,3 +1,4 @@
+import gaps
 """Intelligence status, variants, failure reasons, red flags, risk and notice text."""
 import json,re,csv,difflib,datetime as dt
 from pathlib import Path
@@ -134,19 +135,21 @@ def assess(text,i):
      "@past":i.get("status") in("Previously Reported","Previously Actioned")}
     if visited:sig|={"@redirect":bool(final) and final!=i.get("domain"),"@password":bool(i.get("password_field"))}
     if reg:sig["@new"]=(dt.date.today()-dt.date.fromisoformat(reg[:10])).days<90
+    if visited:sig|=gaps.payment(text,i)["signals"]
     hit=[];total=possible=applicable=0
-    for name,(group,p,w) in rules().items():
+    for name,(group,p,w) in (gaps.NEW_RULES|rules()).items():
         if p.startswith("@"):
             if p not in sig:continue
-            why=f"{group} check '{p[1:]}' matched" if sig[p] else ""
+            why=gaps.WHY.get(p,f"{group} check '{p[1:]}' matched") if sig[p] else ""
         else:
             m=re.search(p,body,re.I);why=f"text contains '{m.group()}'" if m else ""
         applicable+=1;possible+=w
-        if why:hit.append({"flag":name,"group":group,"reason":why,"weight":w,"officer":old.get(name,"Pending")});total+=w
+        if why:hit.append({"flag":name,"group":group,"reason":why,"weight":w,"officer":old.get(name,"Pending")});total+=0 if old.get(name)=="Rejected" else w
     score=min(100,total)
-    pay=[h for h in hit if h["group"]=="payment"]
+    live=[h for h in hit if h["officer"]!="Rejected"]
+    pay=[h for h in live if h["group"]=="payment"]
     return {"score":score,"level":"Critical" if score>=75 else "High" if score>=50 else "Medium" if score>=25 else "Low",
-     "flags":[h["flag"] for h in hit],"flag_details":hit,"flag_count":len(hit),"criteria_applicable":applicable,
+     "flags":[h["flag"] for h in live],"flag_details":hit,"flag_count":len(live),"criteria_applicable":applicable,
      "red_flag_percent":round(100*total/possible) if possible else 0,"payment_flags":len(pay),
      "payment_risk":min(100,sum(h["weight"] for h in pay))}
 

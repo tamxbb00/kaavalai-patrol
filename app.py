@@ -1,7 +1,7 @@
 import csv,io,re,json,sqlite3,hashlib,socket,ssl,ipaddress,difflib,html,datetime as dt
 from pathlib import Path
 from urllib.parse import urlparse
-import pandas as pd, requests, tempfile
+import pandas as pd, requests, tempfile, truststore
 from docx import Document
 from fastapi import FastAPI,UploadFile,Form,Request
 from fastapi.responses import HTMLResponse,RedirectResponse,FileResponse,Response
@@ -66,8 +66,8 @@ def analyse(url,dom,website=True):
      except Exception:i["rdap"]="unavailable"
     if website:
      try:
-        with ssl.create_default_context().wrap_socket(socket.create_connection((dom,443),8),server_hostname=dom) as s:
-            c=s.getpeercert();i["ssl"]={"issuer":str(c["issuer"]),"expires":c["notAfter"]}
+        with truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT).wrap_socket(socket.create_connection((dom,443),8),server_hostname=dom) as s:
+            c=s.getpeercert();i["ssl"]={"issuer":str(c["issuer"]),"valid_from":c["notBefore"],"expires":c["notAfter"]}
      except Exception as x:i["ssl"]="failed: "+type(x).__name__
     try:
         from playwright.sync_api import sync_playwright
@@ -103,6 +103,8 @@ def analyse(url,dom,website=True):
     i["https"]=i.get("final_url","").startswith("https://")
     i["contacts"]=sorted(set(re.findall(r"[\w.+-]+@[\w-]+\.[a-z]{2,}|(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)",t)))
     i["claims"]=sorted({m.group().lower() for m in re.finditer(r"guaranteed \w+|double your \w+|rbi approved|government approved|100% \w+|limited time",t,re.I)})
+    if website:
+        import gaps;gaps.enrich(i,dom)
     return i
 
 @app.post("/upload")
@@ -220,7 +222,7 @@ async def review(i:int,q:Request):
     cat=form.get("category","")
     db.execute("update ind set review=?,category=?,remarks=?,info=? where id=?",
         (verdict,cat if cat in TYPES else "",form.get("remarks",""),json.dumps(f),i))
-    db.commit();return RedirectResponse("/",303)
+    db.commit();refresh();return RedirectResponse("/",303)
 @app.get("/shot/{h}")
 def shot(h:str):
     return FileResponse(D/(h+".png")) if re.fullmatch("[0-9a-f]{64}",h) else Response(status_code=404)
